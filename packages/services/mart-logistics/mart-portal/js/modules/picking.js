@@ -14,6 +14,7 @@ let selectedDate = '';
 let showAggregate = false;
 let detailOrderId = '';
 const pickedKeys = new Set();
+const collapsedOrderIds = new Set();
 
 function openPickingPrintWindow({ mart, orders, summaryItems, targetDate }) {
   const win = window.open('', '_blank', 'width=900,height=900');
@@ -149,26 +150,30 @@ export async function renderMartPickingView(container) {
         </div>
       ` : orders.map(ord => {
         const sm = getMartOrderStatusMeta(ord.status);
+        const isCollapsed = collapsedOrderIds.has(ord.order_id);
         return `
         <div class="mc-surface">
-          <div style="padding: 14px 18px; border-bottom: 1px solid #f1f5f9; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+          <div style="padding: 14px 18px; ${isCollapsed ? '' : 'border-bottom: 1px solid #f1f5f9;'} display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
               <span class="mc-prod-code" style="color: #334155;" title="${escapeHtml(ord.order_id)}">${escapeHtml(formatShortOrderNo(ord.order_id))}</span>
               <strong style="font-size: 14.5px; color: #0f172a;">${escapeHtml(ord.buyer_name)}</strong>
               <span class="mc-pill mc-pill-gray">배송일 ${escapeHtml(ord.delivery_date)}</span>
               <span class="mc-pill ${sm.pill}">${escapeHtml(sm.label)}</span>
+              <span style="font-size: 12px; color: #64748b;">(${(ord.items || []).length}품목)</span>
             </div>
-            <div style="display: flex; gap: 8px; align-items: center;">
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
               <span style="font-weight: 800; font-size: 14px; font-variant-numeric: tabular-nums;">확정 합계 ${Number(ord.total_amount || 0).toLocaleString()}원</span>
+              <button type="button" class="mc-row-edit-btn btn-pick-collapse" data-order-id="${escapeHtml(ord.order_id)}">${isCollapsed ? '펼치기' : '접기'}</button>
               <button type="button" class="mc-row-edit-btn btn-pick-detail" data-order-id="${escapeHtml(ord.order_id)}">상세보기</button>
               <button type="button" class="mc-btn-primary btn-complete-picking" data-order-id="${escapeHtml(ord.order_id)}" style="height: 32px; padding: 0 12px; font-size: 12.5px;">피킹 완료 -> 포장 이동</button>
             </div>
           </div>
+          ${isCollapsed ? '' : `
           <div class="mc-table-wrap">
             <table class="mc-table">
               <thead>
                 <tr>
-                  <th style="width: 44px; text-align: center;">담기</th>
+                  <th style="width: 68px; text-align: center;">피킹 확인</th>
                   <th>품목명</th>
                   <th>보관</th>
                   <th style="text-align: right;">주문 수량</th>
@@ -187,9 +192,12 @@ export async function renderMartPickingView(container) {
                   return `
                     <tr style="${isPicked ? 'background: #f0fdf4;' : ''}">
                       <td style="text-align: center;">
-                        <input type="checkbox" class="chk-pick-done" data-row-key="${escapeHtml(rowKey)}" ${isPicked ? 'checked' : ''} style="width: 18px; height: 18px; cursor: pointer;" title="매대 담기 완료 체크" />
+                        <input type="checkbox" class="chk-pick-done" data-row-key="${escapeHtml(rowKey)}" ${isPicked ? 'checked' : ''} style="width: 18px; height: 18px; cursor: pointer;" title="매대 피킹 완료 확인" />
                       </td>
-                      <td><strong style="${isPicked ? 'text-decoration: line-through; color: #166534;' : ''}">${escapeHtml(it.name || it.sku_name)}</strong></td>
+                      <td>
+                        <strong style="${isPicked ? 'color: #166534;' : ''}">${escapeHtml(it.name || it.sku_name)}</strong>
+                        ${isPicked ? '<span class="mc-pill mc-pill-green" style="margin-left: 6px; font-size: 10.5px;">확인</span>' : ''}
+                      </td>
                       <td>${renderTempPill(it.storage_temp)}</td>
                       <td class="mc-num">${it.qty} ${escapeHtml(it.uom || it.unit || '개')}</td>
                       <td class="mc-num">
@@ -213,6 +221,7 @@ export async function renderMartPickingView(container) {
               </tbody>
             </table>
           </div>
+          `}
         </div>
       `;
       }).join('')}
@@ -265,7 +274,7 @@ export async function renderMartPickingView(container) {
               <div class="mc-drawer-section">
                 <div class="mc-drawer-section-title">
                   <span>수요처 · 배송 정보</span>
-                  <span class="mc-pill ${detailOrder.status === 'PICKING' ? 'mc-pill-blue' : 'mc-pill-amber'}">${escapeHtml(detailOrder.status)}</span>
+                  ${(() => { const dsm = getMartOrderStatusMeta(detailOrder.status); return `<span class="mc-pill ${dsm.pill}">${escapeHtml(dsm.label)}</span>`; })()}
                 </div>
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: 12.5px;">
                   <div><span style="color: #64748b;">수요처:</span> <strong>${escapeHtml(detailOrder.buyer_name)}</strong></div>
@@ -364,6 +373,15 @@ export async function renderMartPickingView(container) {
     });
   });
 
+  container.querySelectorAll('.btn-pick-collapse').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const oid = btn.dataset.orderId;
+      if (!oid) return;
+      if (collapsedOrderIds.has(oid)) collapsedOrderIds.delete(oid);
+      else collapsedOrderIds.add(oid);
+      renderMartPickingView(container);
+    });
+  });
   container.querySelectorAll('.btn-pick-detail').forEach(btn => {
     btn.addEventListener('click', () => {
       detailOrderId = btn.dataset.orderId || '';
