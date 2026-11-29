@@ -107,19 +107,33 @@ export async function handleMartCommerceRoutes({
     const cat = d1 ? await d1.getCatalog() : { products: martData.products || [] };
     const existingList = (cat.products || []).map(p => ({ ...p, barcode: p.barcode || p.barcode_sku || '' }));
     const norm = (s = '') => String(s || '').replace(/\s+/g, '').toLowerCase();
+    const isPromoGroupPhrase = (p = {}) => {
+      const name = String(p.name || '').trim();
+      const barcode = String(p.barcode || '').trim();
+      if (/(\d+\s*종|전품목|전\s*상품|구매\s*시|골라담기|모음전|균일가\s*모음|묶음\s*할인)/.test(name)) {
+        return true;
+      }
+      if (String(p.applied_promo_type || '').toUpperCase() === 'MIX_AND_MATCH' && (!/^\d{8,14}$/.test(barcode) || barcode.startsWith('2001'))) {
+        return true;
+      }
+      return false;
+    };
     const findMatch = (p) => existingList.find(x =>
       (p.barcode && x.barcode && x.barcode === p.barcode)
       || (p.name && norm(x.name) === norm(p.name))
     );
 
     if (subPath === 'import/preview') {
-      const previewItems = (parsed.items || []).map(p => {
+      const previewItems = (parsed.items || []).map((p, idx) => {
         const hit = findMatch(p);
+        const promoPhrase = !hit && isPromoGroupPhrase(p);
         return {
           ...p,
-          match_status: hit ? 'MATCHED_EXISTING' : 'NEW_PRODUCT',
+          preview_index: idx,
+          match_status: hit ? 'MATCHED_EXISTING' : promoPhrase ? 'PROMO_GROUP_TEXT' : 'NEW_PRODUCT',
           matched_product_id: hit ? hit.id : '',
-          matched_product_name: hit ? hit.name : ''
+          matched_product_name: hit ? hit.name : '',
+          matched_barcode: hit ? (hit.barcode || hit.barcode_sku || '') : ''
         };
       });
       return jsonRes({
@@ -131,14 +145,38 @@ export async function handleMartCommerceRoutes({
       });
     }
 
+    const approvedNewSet = new Set(
+      Array.isArray(body?.approved_new_indexes) ? body.approved_new_indexes.map(Number) : []
+    );
+    const allowAllNew = mode !== 'FLYER' || body?.allow_new_products === true;
     const addedProducts = [];
-    for (const p of (parsed.items || [])) {
+    let updatedProducts = 0;
+    let createdProducts = 0;
+    let skippedPromoPhrases = 0;
+    let skippedUnapprovedNew = 0;
+
+    for (let idx = 0; idx < (parsed.items || []).length; idx++) {
+      const p = parsed.items[idx];
       const hit = findMatch(p);
-      const record = hit
-        ? { ...hit, ...p, id: hit.id, status: 'ACTIVE' }
-        : { ...p, id: p.id || nextMonotonicId('mrt_sku'), status: 'ACTIVE' };
+      if (hit) {
+        const record = { ...hit, ...p, id: hit.id, status: 'ACTIVE' };
+        if (d1) await d1.upsertProduct(record);
+        addedProducts.push(record);
+        updatedProducts += 1;
+        continue;
+      }
+      if (mode === 'FLYER' && isPromoGroupPhrase(p)) {
+        skippedPromoPhrases += 1;
+        continue;
+      }
+      if (!allowAllNew && !approvedNewSet.has(idx)) {
+        skippedUnapprovedNew += 1;
+        continue;
+      }
+      const record = { ...p, id: p.id || nextMonotonicId('mrt_sku'), status: 'ACTIVE' };
       if (d1) await d1.upsertProduct(record);
       addedProducts.push(record);
+      createdProducts += 1;
     }
     const addedPromos = [];
     for (const pr of (parsed.promotions || [])) {
@@ -150,6 +188,10 @@ export async function handleMartCommerceRoutes({
       success: true,
       mode,
       imported_products: addedProducts.length,
+      updated_products: updatedProducts,
+      created_products: createdProducts,
+      skipped_promo_phrases: skippedPromoPhrases,
+      skipped_unapproved_new: skippedUnapprovedNew,
       imported_promotions: addedPromos.length,
       products: addedProducts,
       promotions: addedPromos

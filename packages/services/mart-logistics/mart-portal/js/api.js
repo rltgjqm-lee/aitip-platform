@@ -84,8 +84,8 @@ export const martApi = {
   previewFlyerImport(raw_text) {
     return request('/import/preview', { method: 'POST', body: JSON.stringify({ raw_text }) });
   },
-  bulkImport(mode, raw_text) {
-    return request('/import', { method: 'POST', body: JSON.stringify({ mode, raw_text }) });
+  bulkImport(mode, raw_text, extra = {}) {
+    return request('/import', { method: 'POST', body: JSON.stringify({ mode, raw_text, ...extra }) });
   },
   createPromotion(payload) {
     return request('/promotions', { method: 'POST', body: JSON.stringify(payload) });

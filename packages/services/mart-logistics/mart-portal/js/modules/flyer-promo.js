@@ -416,19 +416,27 @@ export async function renderMartFlyerView(container, opts = {}) {
             </div>
           </div>
 
-          ${flyerPreviewData ? `
+          ${flyerPreviewData ? (() => {
+            const pItems = flyerPreviewData.items || [];
+            const newCount = pItems.filter(it => it.match_status === 'NEW_PRODUCT').length;
+            const phraseCount = pItems.filter(it => it.match_status === 'PROMO_GROUP_TEXT').length;
+            return `
             <div style="margin-top: 16px; border-top: 1px solid #e2e8f0; padding-top: 14px;">
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; flex-wrap: wrap;">
                 <strong style="font-size: 13px; color: #0f172a;">
-                  파싱 검수 결과: 상품 ${(flyerPreviewData.items || []).length}건 · 행사 룰 ${(flyerPreviewData.promotions || []).length}건
+                  파싱 검수 결과: 총 ${pItems.length}건 · 행사 룰 ${(flyerPreviewData.promotions || []).length}건
                   (${esc(flyerPreviewData.promo_start || '-')} ~ ${esc(flyerPreviewData.promo_end || '-')})
                 </strong>
-                <span style="font-size: 12px; color: #64748b;">기존 상품과 이름이 일치하면 신규 생성 대신 행사만 덮어씁니다.</span>
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                  ${newCount > 0 ? `<label style="display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #0369a1; font-weight: 700; cursor: pointer;"><input type="checkbox" id="chk-flyer-select-all-new" /> 신규 단품 ${newCount}건 모두 상품등록</label>` : ''}
+                  ${phraseCount > 0 ? `<span class="mc-pill mc-pill-amber">행사 문구 ${phraseCount}건 상품등록 자동 제외</span>` : ''}
+                </div>
               </div>
               <div class="mc-table-wrap">
                 <table class="mc-table">
                   <thead>
                     <tr>
+                      <th style="width: 44px; text-align: center;">등록</th>
                       <th>매칭 상태</th>
                       <th>상품명 · 규격</th>
                       <th>추출 유형 · 조건</th>
@@ -437,12 +445,26 @@ export async function renderMartFlyerView(container, opts = {}) {
                     </tr>
                   </thead>
                   <tbody>
-                    ${(flyerPreviewData.items || []).map(it => `
-                      <tr>
+                    ${pItems.map((it, idx) => {
+                      const rowIdx = it.preview_index ?? idx;
+                      const isMatched = it.match_status === 'MATCHED_EXISTING';
+                      const isPhrase = it.match_status === 'PROMO_GROUP_TEXT';
+                      return `
+                      <tr style="${isPhrase ? 'background: #fffbeb; opacity: 0.85;' : ''}">
+                        <td style="text-align: center;">
+                          ${isMatched
+                            ? `<input type="checkbox" checked disabled title="기존 등록 상품에 할인가 자동 반영" />`
+                            : isPhrase
+                              ? `<input type="checkbox" disabled title="다품목 행사 문구는 상품 마스터 등록 제외 (행사 룰만 생성)" />`
+                              : `<input type="checkbox" class="chk-flyer-new-item" data-idx="${rowIdx}" title="체크 시 1. 상품등록에 신규 상품으로 함께 등록" />`
+                          }
+                        </td>
                         <td>
-                          ${it.match_status === 'MATCHED_EXISTING'
-                            ? `<span class="mc-pill mc-pill-green">기존 상품 연결</span><div style="font-size: 10.5px; color: #64748b;">${esc(it.matched_barcode)}</div>`
-                            : `<span class="mc-pill mc-pill-blue">신규 상품 등록</span>`
+                          ${isMatched
+                            ? `<span class="mc-pill mc-pill-green">기존 상품 연결</span><div style="font-size: 10.5px; color: #64748b;">${esc(it.matched_barcode || '')}</div>`
+                            : isPhrase
+                              ? `<span class="mc-pill mc-pill-amber">행사 문구 · 상품 제외</span><div style="font-size: 10.5px; color: #92400e;">행사 룰만 생성</div>`
+                              : `<span class="mc-pill mc-pill-blue">신규 단품 후보</span><div style="font-size: 10.5px; color: #0369a1;">체크 시 신규 등록</div>`
                           }
                         </td>
                         <td>
@@ -461,12 +483,14 @@ export async function renderMartFlyerView(container, opts = {}) {
                         </td>
                         <td class="mc-num"><strong>${Number(it.sale_price || 0).toLocaleString()}원</strong></td>
                       </tr>
-                    `).join('')}
+                    `;
+                    }).join('')}
                   </tbody>
                 </table>
               </div>
             </div>
-          ` : ''}
+          `;
+          })() : ''}
         </div>
       ` : ''}
 
@@ -601,13 +625,24 @@ export async function renderMartFlyerView(container, opts = {}) {
     flyerPreviewData = await martApi.previewFlyerImport(text);
     renderMartFlyerView(container);
   });
+  container.querySelector('#chk-flyer-select-all-new')?.addEventListener('change', (e) => {
+    const checked = e.target.checked;
+    container.querySelectorAll('.chk-flyer-new-item').forEach(chk => { chk.checked = checked; });
+  });
   container.querySelector('#btn-run-flyer-import')?.addEventListener('click', async () => {
     const text = (container.querySelector('#txt-flyer-import')?.value || flyerDraftText || '').trim();
     if (!text) return;
-    await martApi.bulkImport('FLYER', text);
+    const approvedNewIndexes = Array.from(container.querySelectorAll('.chk-flyer-new-item:checked'))
+      .map(chk => Number(chk.dataset.idx))
+      .filter(Number.isFinite);
+    const res = await martApi.bulkImport('FLYER', text, { approved_new_indexes: approvedNewIndexes });
     flyerPreviewData = null;
     flyerDraftText = '';
     viewTab = 'RULES';
+    showToast(
+      `반영 완료: 기존 ${res.updated_products ?? res.imported_products ?? 0}건 · 신규 등록 ${res.created_products ?? 0}건 · 행사 문구 제외 ${res.skipped_promo_phrases ?? 0}건 (행사 룰 ${res.imported_promotions ?? 0}건)`,
+      'success'
+    );
     await renderMartFlyerView(container);
   });
   container.querySelector('#promo-scope-filter')?.addEventListener('change', (e) => {
