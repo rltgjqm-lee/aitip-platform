@@ -129,8 +129,10 @@ export function buildPromoFieldBadges(promo = null) {
   const cMode = String(promo.calc_mode || '').toUpperCase();
   const reqQty = Number(promo.required_qty || promo.bundle_qty || 1);
   const bundlePrice = Number(promo.bundle_price || 0);
-  const discPct = Number(promo.discount_pct ?? promo.discount_value ?? 0);
-  const discAmt = Number(promo.discount_amount || 0);
+  const discType = String(promo.discount_type || '').toUpperCase();
+  const isFixedAmt = discType === 'FIXED_AMOUNT' || discType === 'AMOUNT';
+  const discAmt = Number(promo.discount_amount || (isFixedAmt ? promo.discount_value : 0) || 0);
+  const discPct = isFixedAmt ? 0 : Number(promo.discount_pct ?? promo.discount_value ?? 0);
   const maxDisc = Number(promo.max_discount_amount || 0);
   const minAmt = Number(promo.min_purchase_amount || promo.min_order_amount || 0);
   const limitPerPerson = Number(promo.limit_per_person || 0);
@@ -150,7 +152,7 @@ export function buildPromoFieldBadges(promo = null) {
     });
   } else if (bundlePrice > 0 && reqQty > 1) {
     badges.push({ text: `${reqQty}개 묶음 ${bundlePrice.toLocaleString()}원`, tone: 'green' });
-  } else if (promo.discount_type === 'FIXED_AMOUNT' && discAmt > 0) {
+  } else if (isFixedAmt && discAmt > 0) {
     badges.push({ text: `${discAmt.toLocaleString()}원 할인`, tone: 'amber' });
   } else if (discPct > 0) {
     badges.push({ text: `${discPct}% 특가`, tone: 'amber' });
