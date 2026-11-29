@@ -75,7 +75,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('.sidebar-nav .nav-item[data-view]').forEach(item => {
     item.addEventListener('click', (e) => {
       e.preventDefault();
-      navigateToMartView(item.getAttribute('data-view') || 'catalog');
+      navigateToMartView(item.getAttribute('data-view') || 'catalog', { resetFilters: true });
     });
   });
 
@@ -149,7 +149,7 @@ async function renderCurrentView(opts = {}) {
   } else if (currentView === 'mart-info') {
     await renderMartInfoView(container);
   } else if (currentView === 'catalog') {
-    await renderMartCatalogView(container);
+    await renderMartCatalogView(container, opts);
   } else if (currentView === 'prep') {
     await renderMartPrepView(container);
   } else if (currentView === 'channel-assign') {

@@ -146,14 +146,23 @@ export async function renderMartBoxingView(container, opts = {}) {
         </div>
       </div>
 
-      ${selectedBoxOrderIds.size > 0 ? `
-        <div class="mc-bulk-bar" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
-          <strong style="font-size: 13px;">${selectedBoxOrderIds.size}건 선택됨</strong>
-          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-            <button type="button" class="mc-btn-primary btn-box-bulk-status" data-status="DISPATCHED" style="height: 32px; font-size: 12px;">선택 일괄 배송 출발</button>
-            <button type="button" class="mc-btn-secondary btn-box-bulk-status" data-status="DELIVERED" style="height: 32px; font-size: 12px;">선택 일괄 배송 완료</button>
-            <button type="button" class="mc-btn-secondary" id="btn-box-bulk-clear" style="height: 32px; font-size: 12px;">선택 해제</button>
-          </div>
+      ${manifest.length > 0 ? `
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 14px; background: ${selectedBoxOrderIds.size > 0 ? '#f0fdf4' : '#f8fafc'}; border: 1px solid ${selectedBoxOrderIds.size > 0 ? '#86efac' : '#e2e8f0'}; border-radius: 10px;">
+          <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; color: #0f172a; cursor: pointer;">
+            <input type="checkbox" id="chk-box-select-all" ${manifest.length > 0 && manifest.every(m => selectedBoxOrderIds.has(m.order_id)) ? 'checked' : ''} style="width: 17px; height: 17px; cursor: pointer;" />
+            <span>전체 선택 (${selectedBoxOrderIds.size}/${manifest.length}건)</span>
+          </label>
+          ${selectedBoxOrderIds.size > 0 ? `
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+              <select id="sel-box-bulk-staff" class="erp-input" style="width: 170px; height: 32px; font-size: 12px;">
+                <option value="">일괄 배정할 사원 선택</option>
+                ${staffList.map(s => `<option value="${escapeHtml(s.staff_id)}" data-name="${escapeHtml(s.name)}">${escapeHtml(s.name)}${s.role ? ` (${escapeHtml(s.role)})` : ''}</option>`).join('')}
+              </select>
+              <button type="button" class="mc-btn-secondary" id="btn-box-bulk-assign" style="height: 32px; font-size: 12px;">일괄 담당자 배정</button>
+              <button type="button" class="mc-btn-primary btn-box-bulk-status" data-status="DISPATCHED" style="height: 32px; font-size: 12px;">선택 일괄 배송 출발</button>
+              <button type="button" class="mc-btn-secondary" id="btn-box-bulk-clear" style="height: 32px; font-size: 12px;">선택 해제</button>
+            </div>
+          ` : `<span style="font-size: 12px; color: #64748b;">여러 주문을 선택해 배송 담당자를 한꺼번에 배정하고 일괄 출발 처리할 수 있습니다.</span>`}
         </div>
       ` : ''}
 
@@ -181,11 +190,13 @@ export async function renderMartBoxingView(container, opts = {}) {
                 ${staffList.map(s => `<option value="${escapeHtml(s.staff_id)}" data-name="${escapeHtml(s.name)}" ${assignedStaffId === s.staff_id ? 'selected' : ''}>${escapeHtml(s.name)}${s.role ? ` (${escapeHtml(s.role)})` : ''}</option>`).join('')}
               </select>
               <button type="button" class="mc-row-edit-btn btn-box-detail" data-order-id="${escapeHtml(m.order_id)}">상세보기</button>
-              ${m.status !== 'PACKED' && m.status !== 'DISPATCHED' ? `<button type="button" class="mc-btn-secondary btn-box-status" data-order-id="${escapeHtml(m.order_id)}" data-status="PACKED" style="height: 32px; font-size: 12px;">포장 완료</button>` : ''}
-              ${m.status !== 'DISPATCHED' ? `<button type="button" class="mc-btn-primary btn-box-status" data-order-id="${escapeHtml(m.order_id)}" data-status="DISPATCHED" style="height: 32px; font-size: 12px;">배송 출발</button>` : ''}
-              <input type="file" accept="image/*" capture="environment" class="inp-pod-photo" data-order-id="${escapeHtml(m.order_id)}" style="display:none;" />
-              <button type="button" class="mc-btn-secondary btn-box-pod-complete" data-order-id="${escapeHtml(m.order_id)}" style="height: 32px; font-size: 12px;" title="배송 완료 사진을 WebP로 R2 비공개 저장 후 완료 처리">사진 첨부 완료</button>
-              <button type="button" class="mc-btn-secondary btn-box-status" data-order-id="${escapeHtml(m.order_id)}" data-status="DELIVERED" style="height: 32px; font-size: 12px;">배송 완료</button>
+              ${m.status !== 'PACKED' && m.status !== 'DISPATCHED' && m.status !== 'DELIVERED' ? `<button type="button" class="mc-btn-primary btn-box-status" data-order-id="${escapeHtml(m.order_id)}" data-status="PACKED" style="height: 32px; font-size: 12px;">포장 완료</button>` : ''}
+              ${m.status === 'PACKED' ? `<button type="button" class="mc-btn-primary btn-box-status" data-order-id="${escapeHtml(m.order_id)}" data-status="DISPATCHED" style="height: 32px; font-size: 12px;">배송 출발</button>` : ''}
+              ${m.status === 'DISPATCHED' ? `
+                <input type="file" accept="image/*" capture="environment" class="inp-pod-photo" data-order-id="${escapeHtml(m.order_id)}" style="display:none;" />
+                <button type="button" class="mc-btn-primary btn-box-pod-complete" data-order-id="${escapeHtml(m.order_id)}" style="height: 32px; font-size: 12px;" title="배송 완료 사진을 비공개 저장 후 완료 처리">사진 첨부 완료</button>
+                <button type="button" class="mc-btn-secondary btn-box-status" data-order-id="${escapeHtml(m.order_id)}" data-status="DELIVERED" style="height: 32px; font-size: 12px;">배송 완료</button>
+              ` : ''}
             </div>
           </div>
 
@@ -294,6 +305,29 @@ export async function renderMartBoxingView(container, opts = {}) {
       return;
     }
     openDeliveryRoutePrintWindow({ mart, manifest, orders, staffList, targetDate: selectedDate });
+  });
+  container.querySelector('#chk-box-select-all')?.addEventListener('change', (e) => {
+    if (e.target.checked) manifest.forEach(m => selectedBoxOrderIds.add(m.order_id));
+    else selectedBoxOrderIds.clear();
+    renderMartBoxingView(container);
+  });
+  container.querySelector('#btn-box-bulk-assign')?.addEventListener('click', async () => {
+    const sel = container.querySelector('#sel-box-bulk-staff');
+    const staffId = sel?.value || '';
+    if (!staffId) {
+      showToast('일괄 배정할 배송 담당 사원을 선택해 주세요.', 'warn');
+      return;
+    }
+    const staffName = sel.options[sel.selectedIndex]?.dataset?.name || '';
+    const ids = Array.from(selectedBoxOrderIds);
+    if (ids.length === 0) return;
+    try {
+      await Promise.all(ids.map(id => martApi.assignOrderStaff(id, staffId, staffName)));
+      showToast(`${ids.length}건에 배송 담당자(${staffName})가 일괄 배정되었습니다.`, 'success');
+      await renderMartBoxingView(container);
+    } catch (err) {
+      showToast(err.message || '일괄 담당자 배정에 실패했습니다.', 'error');
+    }
   });
   container.querySelectorAll('.chk-box-order').forEach(chk => {
     chk.addEventListener('change', () => {

@@ -50,6 +50,24 @@ const selectedIds = new Set();
 
 export async function renderMartCatalogView(container, opts = {}) {
   if (!container) return;
+  if (opts.resetFilters) {
+    stockFilter = 'ALL';
+    promoFilter = 'ALL';
+    currentPage = 1;
+  }
+  if (opts.stockFilter) {
+    stockFilter = opts.stockFilter;
+    currentPage = 1;
+  }
+  if (opts.promoFilter) {
+    promoFilter = opts.promoFilter;
+    currentPage = 1;
+  }
+  if (opts.editProductId) {
+    editingProductId = opts.editProductId;
+    cloneProductDraft = null;
+    drawerMode = 'EDIT';
+  }
   const data = await martApi.getCatalog();
   const baseProducts = (data.products || []).filter(p => p.category_type !== 'PREP_PROCESSED');
   const promotions = data.promotions || [];
@@ -76,6 +94,7 @@ export async function renderMartCatalogView(container, opts = {}) {
     const sf = Number(p.safety_stock ?? 5);
     if (stockFilter === 'OUT' && sq > 0) return false;
     if (stockFilter === 'LOW' && !(sq > 0 && sq <= sf)) return false;
+    if (stockFilter === 'LOW_OR_OUT' && sq > sf) return false;
     if (stockFilter === 'OK' && sq <= sf) return false;
     if (imageFilter === 'HAS_IMG' && !p.image_url) return false;
     if (imageFilter === 'NO_IMG' && p.image_url) return false;
@@ -172,6 +191,7 @@ export async function renderMartCatalogView(container, opts = {}) {
             <select id="grid-filter-stock" class="mc-select">
               <option value="ALL" ${stockFilter === 'ALL' ? 'selected' : ''}>전체 재고</option>
               <option value="OK" ${stockFilter === 'OK' ? 'selected' : ''}>여유</option>
+              <option value="LOW_OR_OUT" ${stockFilter === 'LOW_OR_OUT' ? 'selected' : ''}>안전재고 미달 · 품절 (${baseProducts.filter(x => Number(x.stock_qty ?? 50) <= Number(x.safety_stock ?? 5)).length})</option>
               <option value="LOW" ${stockFilter === 'LOW' ? 'selected' : ''}>곧 품절 (${baseProducts.filter(x => Number(x.stock_qty ?? 50) > 0 && Number(x.stock_qty ?? 50) <= Number(x.safety_stock ?? 5)).length})</option>
               <option value="OUT" ${stockFilter === 'OUT' ? 'selected' : ''}>품절 (${baseProducts.filter(x => Number(x.stock_qty ?? 50) <= 0).length})</option>
             </select>

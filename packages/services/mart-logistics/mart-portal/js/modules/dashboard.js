@@ -72,11 +72,11 @@ export async function renderMartDashboardView(container) {
           { view: 'orders-online', label: '미처리 신규 접수', val: `${newCount}건`, sub: `오늘 주문 ${todayOrders.length}건`, tone: newCount > 0 ? '#b45309' : '#0f172a', bg: newCount > 0 ? '#fffbeb' : '#ffffff', bd: newCount > 0 ? '#fde68a' : '#e5e7eb' },
           { view: 'picking', label: '피킹 대기 · 진행', val: `${pickingCount}건`, sub: '매장 피킹 · 결품 정정', tone: pickingCount > 0 ? '#0369a1' : '#0f172a', bg: '#ffffff', bd: '#e5e7eb' },
           { view: 'boxing', label: '포장 · 배송 진행', val: `${deliveryCount}건`, sub: '온도대 박싱 · 출고', tone: deliveryCount > 0 ? '#007749' : '#0f172a', bg: '#ffffff', bd: '#e5e7eb' },
-          { view: 'catalog', label: '안전재고 미달 · 품절', val: `${lowStockProducts.length}종`, sub: `전체 등록 ${products.length}종`, tone: lowStockProducts.length > 0 ? '#b91c1c' : '#0f172a', bg: lowStockProducts.length > 0 ? '#fef2f2' : '#ffffff', bd: lowStockProducts.length > 0 ? '#fecaca' : '#e5e7eb' },
+          { view: 'catalog', stockFilter: 'LOW_OR_OUT', label: '안전재고 미달 · 품절', val: `${lowStockProducts.length}종`, sub: `전체 등록 ${products.length}종`, tone: lowStockProducts.length > 0 ? '#b91c1c' : '#0f172a', bg: lowStockProducts.length > 0 ? '#fef2f2' : '#ffffff', bd: lowStockProducts.length > 0 ? '#fecaca' : '#e5e7eb' },
           { view: 'flyer', label: '오늘 마감 행사', val: `${endingPromos.length}건`, sub: `진행 행사 ${promotions.filter(p => (p.status || 'ACTIVE') === 'ACTIVE').length}건`, tone: endingPromos.length > 0 ? '#92400e' : '#0f172a', bg: '#ffffff', bd: '#e5e7eb' },
           { view: 'settle', label: '이번 달 누적 매출', val: `${monthSales.toLocaleString()}원`, sub: `이번 달 ${monthOrders.length}건`, tone: '#007749', bg: '#f0fdf4', bd: '#bbf7d0' }
         ].map(k => `
-          <button type="button" class="btn-dash-nav" data-view="${k.view}" style="text-align: left; padding: 14px; border-radius: 10px; cursor: pointer; background: ${k.bg}; border: 1.5px solid ${k.bd}; transition: transform 0.12s;">
+          <button type="button" class="btn-dash-nav" data-view="${k.view}" ${k.stockFilter ? `data-stock-filter="${k.stockFilter}"` : ''} style="text-align: left; padding: 14px; border-radius: 10px; cursor: pointer; background: ${k.bg}; border: 1.5px solid ${k.bd}; transition: transform 0.12s;">
             <div style="font-size: 12px; font-weight: 700; color: #64748b;">${k.label}</div>
             <div style="font-size: 20px; font-weight: 800; color: ${k.tone}; margin-top: 4px; font-variant-numeric: tabular-nums;">${k.val}</div>
             <div style="font-size: 11px; color: #64748b; margin-top: 4px;">${k.sub}</div>
@@ -132,20 +132,20 @@ export async function renderMartDashboardView(container) {
           <div class="mc-surface" style="padding: 16px 18px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
               <strong style="font-size: 14px; color: #0f172a;">안전재고 미달 · 품절 상품 (${lowStockProducts.length}종)</strong>
-              <button type="button" class="mc-row-edit-btn btn-dash-nav" data-view="catalog">상품 관리 →</button>
+              <button type="button" class="mc-row-edit-btn btn-dash-nav" data-view="catalog" data-stock-filter="LOW_OR_OUT">미달 상품 보기 →</button>
             </div>
             ${lowStockProducts.length === 0 ? `
               <div style="font-size: 12.5px; color: #64748b; padding: 12px; background: #f8fafc; border-radius: 8px;">안전재고 미만 상품이 없습니다.</div>
             ` : `
               <div style="display: flex; flex-direction: column; gap: 6px;">
                 ${lowStockProducts.slice(0, 5).map(p => `
-                  <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border: 1px solid #fecaca; background: #fef2f2; border-radius: 8px; font-size: 12.5px;">
+                  <button type="button" class="btn-dash-edit-prod" data-product-id="${esc(p.id)}" style="width: 100%; text-align: left; cursor: pointer; display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border: 1px solid #fecaca; background: #fef2f2; border-radius: 8px; font-size: 12.5px;">
                     <div>
                       <strong style="color: #0f172a;">${esc(p.name)}</strong>
-                      <div style="font-size: 11px; color: #64748b;">${esc(p.spec || '-')} · 안전재고 ${Number(p.safety_stock ?? 5)}</div>
+                      <div style="font-size: 11px; color: #64748b;">${esc(p.spec || '-')} · 안전재고 ${Number(p.safety_stock ?? 5)} (클릭하여 재고 수정)</div>
                     </div>
                     <span class="mc-pill mc-pill-red">재고 ${Number(p.stock_qty ?? 0)}</span>
-                  </div>
+                  </button>
                 `).join('')}
               </div>
             `}
@@ -160,7 +160,7 @@ export async function renderMartDashboardView(container) {
               </div>
               <div style="display: flex; justify-content: space-between; align-items: center; padding: 9px 12px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc;">
                 <span>본부 공동판매 취급 승인대기</span>
-                <button type="button" class="mc-row-edit-btn btn-dash-nav" data-view="catalog">${pendingCoSell.length}건 확인</button>
+                <button type="button" class="mc-row-edit-btn btn-dash-nav" data-view="catalog" data-promo-filter="PENDING_MART">${pendingCoSell.length}건 확인</button>
               </div>
               <div style="display: flex; justify-content: space-between; align-items: center; padding: 9px 12px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc;">
                 <span>기관 회원(B2B) 가입 승인대기</span>
@@ -176,7 +176,19 @@ export async function renderMartDashboardView(container) {
   container.querySelectorAll('.btn-dash-nav').forEach(btn => {
     btn.addEventListener('click', () => {
       const targetView = btn.dataset.view;
-      if (targetView) navigate(targetView);
+      if (!targetView) return;
+      const extra = {};
+      if (btn.dataset.stockFilter) extra.stockFilter = btn.dataset.stockFilter;
+      if (btn.dataset.promoFilter) extra.promoFilter = btn.dataset.promoFilter;
+      navigate(targetView, extra);
+    });
+  });
+
+  container.querySelectorAll('.btn-dash-edit-prod').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const pid = btn.dataset.productId || '';
+      if (!pid) return;
+      navigate('catalog', { stockFilter: 'LOW_OR_OUT', editProductId: pid });
     });
   });
 
