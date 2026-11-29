@@ -44,7 +44,7 @@ export async function handleMartMediaRoutes({
     if (bucket) {
       await bucket.put(r2Key, bytes, { httpMetadata: { contentType } });
     }
-    const publicUrl = isPrivate ? `/mart/media/${r2Key}` : `/api/mart/media/public/${r2Key}`;
+    const publicUrl = isPrivate ? `/api/mart/media/private/${r2Key}` : `/api/mart/media/public/${r2Key}`;
     if (d1) {
       await d1.recordMediaObject({
         id: mediaId,
@@ -71,6 +71,23 @@ export async function handleMartMediaRoutes({
     const limit = Number(url.searchParams.get('limit') || 40);
     const items = d1 ? await d1.searchSharedMedia({ q, limit }) : [];
     return jsonRes({ success: true, items });
+  }
+
+  if (method === 'GET' && subPath.startsWith('media/private/')) {
+    const r2Key = subPath.slice('media/private/'.length);
+    if (!r2Key || r2Key.includes('..')) return jsonRes({ success: false, error: 'Invalid media key' }, 400);
+    const expectedPrefix = `private/mart/${extractRegionCodeFromUid(tenantMartId)}/${tenantMartId}/`;
+    if (!r2Key.startsWith(expectedPrefix)) {
+      return jsonRes({ success: false, error: '비공개 증빙 파일 접근 권한이 없습니다.' }, 403);
+    }
+    if (!env?.MEDIA_PRIVATE) return jsonRes({ success: false, error: 'MEDIA_PRIVATE binding unavailable' }, 503);
+    const obj = await env.MEDIA_PRIVATE.get(r2Key);
+    if (!obj) return jsonRes({ success: false, error: 'Private media not found' }, 404);
+    const headers = new Headers();
+    obj.writeHttpMetadata(headers);
+    if (!headers.has('Content-Type')) headers.set('Content-Type', r2Key.endsWith('.webp') ? 'image/webp' : 'application/octet-stream');
+    headers.set('Cache-Control', 'private, max-age=3600');
+    return new Response(obj.body, { status: 200, headers });
   }
 
   if (method === 'GET' && subPath.startsWith('media/public/')) {

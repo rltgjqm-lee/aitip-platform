@@ -42,6 +42,20 @@ export async function handleMartCommerceRoutes({
   }
 
   if (subPath === 'staff') {
+    if (d1) {
+      if (method === 'GET') {
+        const staff = await d1.getStaff(martData.staff || []);
+        return jsonRes({ success: true, staff });
+      }
+      if (method === 'DELETE') {
+        const res = await d1.deleteStaff(body?.staff_id);
+        await audit('STAFF_DELETE', 'STAFF', body?.staff_id || '', {});
+        return jsonRes({ success: true, ...res });
+      }
+      const saved = await d1.saveStaff(body || {});
+      await audit(body?.staff_id ? 'STAFF_UPDATE' : 'STAFF_CREATE', 'STAFF', saved.staff_id, { name: saved.name, role: saved.role });
+      return jsonRes({ success: true, staff: saved }, body?.staff_id ? 200 : 201);
+    }
     if (method === 'GET') return jsonRes({ success: true, staff: martData.staff || [] });
     return jsonRes({ success: true, staff: body });
   }
@@ -270,10 +284,29 @@ export async function handleMartCommerceRoutes({
     return jsonRes({ success: true, order: { order_id: `ORD-11-650-01-47121-0001-${d}-${String(Date.now()).slice(-4)}`, ...body, status: 'REQUESTED' } }, 201);
   }
 
+  if (subPath === 'orders/assign') {
+    if (d1 && body?.order_id) {
+      const assigned = await d1.assignOrderStaff(body.order_id, body);
+      await audit('ORDER_STAFF_ASSIGN', 'ORDER', body.order_id, {
+        assigned_staff_id: assigned.assigned_staff_id,
+        assigned_staff_name: assigned.assigned_staff_name
+      });
+      return jsonRes({ success: true, ...assigned });
+    }
+    return jsonRes({ success: true, ...body });
+  }
+
   if (subPath === 'orders/status') {
     if (d1 && body?.order_id && body?.status) {
-      await d1.updateOrderStatus(body.order_id, body.status);
-      await audit('ORDER_STATUS_UPDATE', 'ORDER', body.order_id, { status: body.status });
+      const updated = await d1.updateOrderStatus(body.order_id, body.status, {
+        pod_media_id: body.pod_media_id,
+        pod_image_url: body.pod_image_url
+      });
+      await audit('ORDER_STATUS_UPDATE', 'ORDER', body.order_id, {
+        status: body.status,
+        has_pod: Boolean(body.pod_media_id)
+      });
+      return jsonRes({ success: true, ...updated });
     }
     return jsonRes({ success: true, ...body });
   }

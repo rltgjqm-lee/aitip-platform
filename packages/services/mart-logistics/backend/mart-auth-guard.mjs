@@ -305,10 +305,11 @@ export function checkMartApiAccess(method, subPath, authCtx) {
     return { allowed: false, status: 403, error: '슈퍼관리자 권한이 필요합니다.' };
   }
 
-  // 마트 현장 피커 허용 영역
+  // 마트 현장 피커·배송 담당자 허용 영역
   const pickerAllowed = (
-    (m === 'GET' && (p === 'orders' || p === 'picking' || p === 'boxing' || p === 'profile' || p === 'media/shared' || p === 'haccp/search' || p === 'haccp/proxy-image')) ||
-    (m === 'POST' && (p === 'orders/status' || p === 'orders/adjust' || p === 'haccp/batch'))
+    (m === 'GET' && (p === 'orders' || p === 'picking' || p === 'boxing' || p === 'profile' || p === 'staff' || p === 'media/shared' || p.startsWith('media/private/') || p === 'haccp/search' || p === 'haccp/proxy-image')) ||
+    (m === 'POST' && (p === 'orders/status' || p === 'orders/adjust' || p === 'orders/assign' || p === 'media/upload' || p === 'haccp/batch')) ||
+    (m === 'PATCH' && p === 'orders/assign')
   );
   if (role === 'MART_PICKER') {
     return pickerAllowed

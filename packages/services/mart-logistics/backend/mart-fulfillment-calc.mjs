@@ -95,6 +95,11 @@ export function buildBoxingManifest(orders = [], products = [], deliveryDate = '
       delivery_date: ord.delivery_date,
       status: ord.status || ord.order_status,
       total_amount: ord.total_amount,
+      assigned_staff_id: ord.assigned_staff_id || '',
+      assigned_staff_name: ord.assigned_staff_name || '',
+      pod_media_id: ord.pod_media_id || '',
+      pod_image_url: ord.pod_image_url || '',
+      delivered_at: ord.delivered_at || null,
       box_count: boxList.length,
       boxes: boxList
     };

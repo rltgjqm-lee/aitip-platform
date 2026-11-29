@@ -7,23 +7,15 @@ import { martApi } from '../api.js';
 import { formatShortOrderNo } from '../utils/order-format.js';
 import { openMartPrintModal } from './mart-receipt.js';
 import { escapeHtml, showToast } from '../utils/html.js';
+import { fileToWebpDataUrl } from '../utils/media-webp.js';
 import { getMartOrderStatusMeta } from '/core/shared/mart-order-status.js';
 import { getTodayKst } from '/core/shared/date-range.js';
 
-const ASSIGN_STORAGE_KEY = 'aitip_mart_delivery_assign_v1';
 let selectedDate = '';
 let detailOrderId = '';
 const selectedBoxOrderIds = new Set();
 
-function loadAssignMap() {
-  try { return JSON.parse(localStorage.getItem(ASSIGN_STORAGE_KEY) || '{}') || {}; } catch (_) { return {}; }
-}
-
-function saveAssignMap(map) {
-  try { localStorage.setItem(ASSIGN_STORAGE_KEY, JSON.stringify(map)); } catch (_) {}
-}
-
-function openDeliveryRoutePrintWindow({ mart, manifest, orders, staffList, assignMap, targetDate }) {
+function openDeliveryRoutePrintWindow({ mart, manifest, orders, staffList, targetDate }) {
   const win = window.open('', '_blank', 'width=940,height=900');
   if (!win) {
     showToast('팝업이 차단되었습니다. 브라우저 팝업 허용 후 다시 시도해 주세요.', 'warn');
@@ -33,8 +25,10 @@ function openDeliveryRoutePrintWindow({ mart, manifest, orders, staffList, assig
   const ordMap = new Map(orders.map(o => [o.order_id, o]));
   const grouped = new Map();
   for (const m of manifest) {
-    const sid = assignMap[m.order_id] || '';
-    const teamLabel = sid ? (staffMap.get(sid) || sid) : '담당자 미배정';
+    const sid = m.assigned_staff_id || '';
+    const teamLabel = sid
+      ? (staffMap.get(sid) || m.assigned_staff_name || sid)
+      : (m.assigned_staff_name || '담당자 미배정');
     const arr = grouped.get(teamLabel) || [];
     arr.push(m);
     grouped.set(teamLabel, arr);
@@ -104,13 +98,18 @@ export async function renderMartBoxingView(container, opts = {}) {
   const orders = ordRes.orders || [];
   const mart = profRes.mart || {};
   const staffList = staffRes.staff || [];
-  const assignMap = loadAssignMap();
+  const staffLabelMap = new Map(staffList.map(s => [s.staff_id, `${s.name}${s.role ? ` (${s.role})` : ''}`]));
   const detailOrder = detailOrderId ? orders.find(o => o.order_id === detailOrderId) : null;
   const detailManifest = detailOrderId
     ? (manifest.find(m => m.order_id === detailOrderId) || (detailOrder ? {
         order_id: detailOrder.order_id,
         buyer_name: detailOrder.buyer_name,
         status: detailOrder.status,
+        assigned_staff_id: detailOrder.assigned_staff_id || '',
+        assigned_staff_name: detailOrder.assigned_staff_name || '',
+        pod_media_id: detailOrder.pod_media_id || '',
+        pod_image_url: detailOrder.pod_image_url || '',
+        delivered_at: detailOrder.delivered_at || null,
         box_count: 1,
         boxes: [{
           box_id: 'DONE',
@@ -125,6 +124,12 @@ export async function renderMartBoxingView(container, opts = {}) {
       } : null))
     : null;
   const detailStatusMeta = detailManifest ? getMartOrderStatusMeta(detailManifest.status) : null;
+  const detailPodUrl = detailManifest?.pod_image_url || detailOrder?.pod_image_url || '';
+  const detailAssignedName = detailManifest?.assigned_staff_name
+    || staffLabelMap.get(detailManifest?.assigned_staff_id || detailOrder?.assigned_staff_id || '')
+    || detailOrder?.assigned_staff_name
+    || '미배정';
+  const detailDeliveredAt = detailManifest?.delivered_at || detailOrder?.delivered_at || null;
 
   container.innerHTML = `
     <div style="display: flex; flex-direction: column; gap: 16px;">
@@ -158,7 +163,7 @@ export async function renderMartBoxingView(container, opts = {}) {
         </div>
       ` : manifest.map(m => {
         const sm = getMartOrderStatusMeta(m.status);
-        const assignedStaffId = assignMap[m.order_id] || '';
+        const assignedStaffId = m.assigned_staff_id || '';
         const checked = selectedBoxOrderIds.has(m.order_id);
         return `
         <div class="mc-surface" style="padding: 18px; ${checked ? 'border-color: #007749; background: #f8fffb;' : ''}">
@@ -173,11 +178,13 @@ export async function renderMartBoxingView(container, opts = {}) {
             <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
               <select class="erp-input sel-box-staff" data-order-id="${escapeHtml(m.order_id)}" style="width: 155px; height: 32px; font-size: 12px;" title="배송 담당 사원/팀 배정">
                 <option value="">배송 담당자 미배정</option>
-                ${staffList.map(s => `<option value="${escapeHtml(s.staff_id)}" ${assignedStaffId === s.staff_id ? 'selected' : ''}>${escapeHtml(s.name)}${s.role ? ` (${escapeHtml(s.role)})` : ''}</option>`).join('')}
+                ${staffList.map(s => `<option value="${escapeHtml(s.staff_id)}" data-name="${escapeHtml(s.name)}" ${assignedStaffId === s.staff_id ? 'selected' : ''}>${escapeHtml(s.name)}${s.role ? ` (${escapeHtml(s.role)})` : ''}</option>`).join('')}
               </select>
               <button type="button" class="mc-row-edit-btn btn-box-detail" data-order-id="${escapeHtml(m.order_id)}">상세보기</button>
               ${m.status !== 'PACKED' && m.status !== 'DISPATCHED' ? `<button type="button" class="mc-btn-secondary btn-box-status" data-order-id="${escapeHtml(m.order_id)}" data-status="PACKED" style="height: 32px; font-size: 12px;">포장 완료</button>` : ''}
               ${m.status !== 'DISPATCHED' ? `<button type="button" class="mc-btn-primary btn-box-status" data-order-id="${escapeHtml(m.order_id)}" data-status="DISPATCHED" style="height: 32px; font-size: 12px;">배송 출발</button>` : ''}
+              <input type="file" accept="image/*" capture="environment" class="inp-pod-photo" data-order-id="${escapeHtml(m.order_id)}" style="display:none;" />
+              <button type="button" class="mc-btn-secondary btn-box-pod-complete" data-order-id="${escapeHtml(m.order_id)}" style="height: 32px; font-size: 12px;" title="배송 완료 사진을 WebP로 R2 비공개 저장 후 완료 처리">사진 첨부 완료</button>
               <button type="button" class="mc-btn-secondary btn-box-status" data-order-id="${escapeHtml(m.order_id)}" data-status="DELIVERED" style="height: 32px; font-size: 12px;">배송 완료</button>
             </div>
           </div>
@@ -220,8 +227,27 @@ export async function renderMartBoxingView(container, opts = {}) {
                   <div><span style="color: #64748b;">분리 박스:</span> <strong>총 ${detailManifest.box_count}박스</strong></div>
                   <div><span style="color: #64748b;">배송일:</span> ${escapeHtml(detailOrder?.delivery_date || '-')}</div>
                   <div><span style="color: #64748b;">결제금액:</span> <strong style="color: #007749;">${Number(detailOrder?.total_amount || 0).toLocaleString()}원</strong></div>
+                  <div><span style="color: #64748b;">배송 담당자:</span> <strong>${escapeHtml(detailAssignedName)}</strong></div>
+                  <div><span style="color: #64748b;">완료 시각:</span> ${detailDeliveredAt ? escapeHtml(new Date(Number(detailDeliveredAt)).toLocaleString('ko-KR')) : '-'}</div>
                   <div style="grid-column: 1 / -1;"><span style="color: #64748b;">요청사항:</span> ${escapeHtml(detailOrder?.memo || '없음')}</div>
                 </div>
+              </div>
+              <div class="mc-drawer-section">
+                <div class="mc-drawer-section-title">
+                  <span>배송 완료 증빙 사진 (R2 비공개 WebP)</span>
+                  <input type="file" accept="image/*" capture="environment" id="inp-drawer-pod-photo" data-order-id="${escapeHtml(detailManifest.order_id)}" style="display:none;" />
+                  <button type="button" class="mc-btn-secondary" id="btn-drawer-pod-upload" style="height: 28px; font-size: 11.5px; padding: 0 10px;">${detailPodUrl ? '사진 교체' : '사진 촬영 · 첨부'}</button>
+                </div>
+                ${detailPodUrl ? `
+                  <div style="border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px; background: #f8fafc; text-align: center;">
+                    <img src="${escapeHtml(detailPodUrl)}" alt="배송 완료 증빙 사진" style="max-width: 100%; max-height: 260px; object-fit: contain; border-radius: 6px;" />
+                    <div style="font-size: 11px; color: #64748b; margin-top: 6px;">로그인된 해당 마트 계정만 열람 가능한 비공개 WebP 증빙입니다.</div>
+                  </div>
+                ` : `
+                  <div style="padding: 16px; border: 1px dashed #cbd5e1; border-radius: 8px; text-align: center; font-size: 12px; color: #64748b;">
+                    등록된 배송 완료 사진이 없습니다. [사진 촬영 · 첨부]를 누르면 자동 WebP 변환 후 R2 비공개 버킷에 저장되며 배송 완료 처리됩니다.
+                  </div>
+                `}
               </div>
               <div class="mc-drawer-section">
                 <div class="mc-drawer-section-title">온도대별 박스 내역</div>
@@ -267,7 +293,7 @@ export async function renderMartBoxingView(container, opts = {}) {
       showToast('인쇄할 출고·배송 대상이 없습니다.', 'warn');
       return;
     }
-    openDeliveryRoutePrintWindow({ mart, manifest, orders, staffList, assignMap, targetDate: selectedDate });
+    openDeliveryRoutePrintWindow({ mart, manifest, orders, staffList, targetDate: selectedDate });
   });
   container.querySelectorAll('.chk-box-order').forEach(chk => {
     chk.addEventListener('change', () => {
@@ -278,13 +304,65 @@ export async function renderMartBoxingView(container, opts = {}) {
     });
   });
   container.querySelectorAll('.sel-box-staff').forEach(sel => {
-    sel.addEventListener('change', () => {
-      const next = loadAssignMap();
-      if (sel.value) next[sel.dataset.orderId] = sel.value;
-      else delete next[sel.dataset.orderId];
-      saveAssignMap(next);
-      showToast('배송 담당자가 배정되었습니다.', 'success');
+    sel.addEventListener('change', async () => {
+      const orderId = sel.dataset.orderId;
+      const staffId = sel.value;
+      const selectedOpt = sel.options[sel.selectedIndex];
+      const staffName = staffId ? (selectedOpt?.dataset?.name || selectedOpt?.textContent || '') : '';
+      try {
+        await martApi.assignOrderStaff(orderId, staffId, staffName);
+        showToast(staffId ? `배송 담당자(${staffName})가 DB에 배정되었습니다.` : '배송 담당자 배정이 해제되었습니다.', 'success');
+        await renderMartBoxingView(container);
+      } catch (err) {
+        showToast(err.message || '배송 담당자 배정 저장에 실패했습니다.', 'error');
+      }
     });
+  });
+  const handlePodUploadAndComplete = async (orderId, file) => {
+    if (!orderId || !file) return;
+    try {
+      showToast('배송 완료 사진을 WebP로 변환해 비공개 저장 중입니다...', 'info');
+      const webpDataUrl = await fileToWebpDataUrl(file, 960, 0.82);
+      const uploaded = await martApi.uploadMedia({
+        data_url: webpDataUrl,
+        original_name: file.name || 'delivery-pod.webp',
+        owner_type: 'DELIVERY',
+        owner_id: orderId
+      });
+      await martApi.updateOrderStatus(orderId, 'DELIVERED', {
+        pod_media_id: uploaded.media_id || '',
+        pod_image_url: uploaded.image_url || ''
+      });
+      showToast('배송 완료 사진(WebP)이 R2 비공개 버킷에 저장되었고 배송 완료 처리되었습니다.', 'success');
+      await renderMartBoxingView(container);
+    } catch (err) {
+      showToast(err.message || '배송 완료 사진 저장에 실패했습니다.', 'error');
+    }
+  };
+  container.querySelectorAll('.btn-box-pod-complete').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const oid = btn.dataset.orderId;
+      const inp = container.querySelector(`.inp-pod-photo[data-order-id="${oid}"]`);
+      inp?.click();
+    });
+  });
+  container.querySelectorAll('.inp-pod-photo').forEach(inp => {
+    inp.addEventListener('change', async () => {
+      const file = inp.files?.[0];
+      if (!file) return;
+      await handlePodUploadAndComplete(inp.dataset.orderId, file);
+      inp.value = '';
+    });
+  });
+  container.querySelector('#btn-drawer-pod-upload')?.addEventListener('click', () => {
+    container.querySelector('#inp-drawer-pod-photo')?.click();
+  });
+  container.querySelector('#inp-drawer-pod-photo')?.addEventListener('change', async (e) => {
+    const inp = e.target;
+    const file = inp.files?.[0];
+    if (!file) return;
+    await handlePodUploadAndComplete(inp.dataset.orderId, file);
+    inp.value = '';
   });
   container.querySelector('#btn-box-bulk-clear')?.addEventListener('click', () => {
     selectedBoxOrderIds.clear();

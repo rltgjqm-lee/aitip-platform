@@ -115,8 +115,14 @@ export const martApi = {
   createOrder(payload) {
     return request('/orders', { method: 'POST', body: JSON.stringify(payload) });
   },
-  updateOrderStatus(order_id, status) {
-    return request('/orders/status', { method: 'POST', body: JSON.stringify({ order_id, status }) });
+  updateOrderStatus(order_id, status, extra = {}) {
+    return request('/orders/status', { method: 'POST', body: JSON.stringify({ order_id, status, ...extra }) });
+  },
+  assignOrderStaff(order_id, assigned_staff_id, assigned_staff_name = '') {
+    return request('/orders/assign', {
+      method: 'PATCH',
+      body: JSON.stringify({ order_id, assigned_staff_id, assigned_staff_name })
+    });
   },
   getPicking(delivery_date = '') {
     const qs = delivery_date ? `?delivery_date=${encodeURIComponent(delivery_date)}` : '';

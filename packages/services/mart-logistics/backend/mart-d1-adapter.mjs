@@ -496,19 +496,111 @@ export class MartD1Adapter {
     return { order_id: orderId, ...order, total_amount: totalAmount, status: 'REQUESTED' };
   }
 
-  async updateOrderStatus(orderId, status) {
+  async getStaff(seedStaff = []) {
+    const res = await this.db.prepare(
+      'SELECT staff_id, mart_id, name, role, phone, work_shift, status, created_at, updated_at FROM mart_staff WHERE mart_id = ? ORDER BY created_at ASC'
+    ).bind(this.martId).all();
+    const rows = res?.results || [];
+    if (rows.length > 0 || !Array.isArray(seedStaff) || seedStaff.length === 0) return rows;
+    const now = Date.now();
+    const stmts = seedStaff.map((s, idx) => this.db.prepare(`
+      INSERT OR IGNORE INTO mart_staff (staff_id, mart_id, name, role, phone, work_shift, status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      s.staff_id || `${this.martId}-U${String(idx + 1).padStart(3, '0')}`,
+      this.martId, s.name || '담당자', s.role || 'PICKER',
+      s.phone || '', s.work_shift || '', s.status || 'ACTIVE', now + idx, now + idx
+    ));
+    if (stmts.length) await this.db.batch(stmts);
+    const seeded = await this.db.prepare(
+      'SELECT staff_id, mart_id, name, role, phone, work_shift, status, created_at, updated_at FROM mart_staff WHERE mart_id = ? ORDER BY created_at ASC'
+    ).bind(this.martId).all();
+    return seeded?.results || [];
+  }
+
+  async saveStaff(s = {}) {
+    const now = Date.now();
+    let staffId = String(s.staff_id || '').trim();
+    if (!staffId) {
+      const cntRow = await this.db.prepare(
+        'SELECT COUNT(*) AS cnt FROM mart_staff WHERE mart_id = ?'
+      ).bind(this.martId).first();
+      const seq = Number(cntRow?.cnt || 0) + 1;
+      staffId = `${this.martId}-U${String(seq).padStart(3, '0')}`;
+    } else {
+      const owner = await this.db.prepare('SELECT mart_id FROM mart_staff WHERE staff_id = ? LIMIT 1').bind(staffId).first();
+      if (owner && owner.mart_id !== this.martId) {
+        const err = new Error('타 마트 소속 사원 정보는 수정할 수 없습니다.');
+        err.status = 403;
+        throw err;
+      }
+    }
+    const name = String(s.name || '').trim() || '담당자';
+    const role = String(s.role || 'PICKER').trim();
+    const phone = String(s.phone || '').trim();
+    const workShift = String(s.work_shift || '').trim();
+    const status = String(s.status || 'ACTIVE').trim();
+    await this.db.prepare(`
+      INSERT INTO mart_staff (staff_id, mart_id, name, role, phone, work_shift, status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(staff_id) DO UPDATE SET
+        name = excluded.name,
+        role = excluded.role,
+        phone = excluded.phone,
+        work_shift = excluded.work_shift,
+        status = excluded.status,
+        updated_at = excluded.updated_at
+    `).bind(staffId, this.martId, name, role, phone, workShift, status, now, now).run();
+    return { staff_id: staffId, mart_id: this.martId, name, role, phone, work_shift: workShift, status };
+  }
+
+  async deleteStaff(staffId) {
+    if (!staffId) throw new Error('staff_id가 필요합니다.');
+    await this.db.prepare('DELETE FROM mart_staff WHERE staff_id = ? AND mart_id = ?').bind(staffId, this.martId).run();
+    return { deleted_staff_id: staffId };
+  }
+
+  async assignOrderStaff(orderId, { assigned_staff_id = '', assigned_staff_name = '' } = {}) {
+    if (!orderId) throw new Error('order_id가 필요합니다.');
+    const sid = String(assigned_staff_id || '').trim() || null;
+    let sname = String(assigned_staff_name || '').trim() || null;
+    if (sid && !sname) {
+      const row = await this.db.prepare('SELECT name FROM mart_staff WHERE staff_id = ? AND mart_id = ? LIMIT 1').bind(sid, this.martId).first();
+      if (row?.name) sname = row.name;
+    }
+    const res = await this.db.prepare(
+      'UPDATE orders SET assigned_staff_id = ?, assigned_staff_name = ?, updated_at = ? WHERE id = ? AND mart_id = ?'
+    ).bind(sid, sname, Date.now(), orderId, this.martId).run();
+    if (!res?.meta?.changes) {
+      const err = new Error('해당 마트 소유의 주문을 찾을 수 없습니다.');
+      err.status = 403;
+      throw err;
+    }
+    return { order_id: orderId, assigned_staff_id: sid, assigned_staff_name: sname };
+  }
+
+  async updateOrderStatus(orderId, status, extra = {}) {
     const prev = await this.db.prepare(
       'SELECT order_status FROM orders WHERE id = ? AND mart_id = ? LIMIT 1'
     ).bind(orderId, this.martId).first();
-    const res = await this.db.prepare(
-      'UPDATE orders SET order_status = ?, updated_at = ? WHERE id = ? AND mart_id = ?'
-    ).bind(status, Date.now(), orderId, this.martId).run();
+    const now = Date.now();
+    const podMediaId = extra.pod_media_id ? String(extra.pod_media_id).trim() : null;
+    const podImageUrl = extra.pod_image_url ? String(extra.pod_image_url).trim() : null;
+    const res = await this.db.prepare(`
+      UPDATE orders SET
+        order_status = ?,
+        pod_media_id = COALESCE(?, pod_media_id),
+        pod_image_url = COALESCE(?, pod_image_url),
+        delivered_at = CASE WHEN ? = 'DELIVERED' THEN COALESCE(delivered_at, ?) ELSE delivered_at END,
+        updated_at = ?
+      WHERE id = ? AND mart_id = ?
+    `).bind(status, podMediaId, podImageUrl, status, now, now, orderId, this.martId).run();
 
     // 비취소 상태에서 CANCELLED로 최초 전환 시에만 재고·행사수량 자동 복원 (이중 복원 방지)
     if (res?.meta?.changes && prev && prev.order_status !== 'CANCELLED' && status === 'CANCELLED') {
       await restoreInventoryForCancelledOrder(this.db, this.martId, orderId);
     }
-    return { order_id: orderId, status };
+    return { order_id: orderId, status, pod_media_id: podMediaId, pod_image_url: podImageUrl };
   }
 
   async recordMediaObject(meta) {
