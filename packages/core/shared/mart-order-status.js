@@ -61,8 +61,11 @@ export const MART_ORDER_STATUS = {
   }
 };
 
+export const MART_ORDER_TIMELINE = ['REQUESTED', 'PICKING', 'PACKED', 'DISPATCHED', 'DELIVERED'];
+
 export function getMartOrderStatusMeta(status = '') {
-  const key = String(status || '').toUpperCase();
+  const raw = String(status || '').toUpperCase();
+  const key = raw === 'BOXING' ? 'PACKED' : raw === 'COMPLETED' ? 'DELIVERED' : raw;
   return MART_ORDER_STATUS[key] || {
     code: key || 'UNKNOWN',
     label: key || '확인 필요',

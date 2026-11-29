@@ -836,6 +836,10 @@ function setupGlobalControls() {
     btnSubmitCreateOpt.addEventListener('click', () => handleCreateOptionGroup(state));
   }
 
+  document.getElementById('btn-merchant-reload')?.addEventListener('click', () => {
+    location.reload();
+  });
+
   // 점포 운영 형태 (배달전문 vs 홀중심 vs 복합) 라디오 변경 리스너
   const opTypeRadios = document.querySelectorAll('input[name="radio-store-op-type"]');
   opTypeRadios.forEach(radio => {

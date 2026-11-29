@@ -8,6 +8,7 @@ import { martB2bApi } from './b2b-api.js';
 import { getL1List, getL2List, inferCategoryFromProduct } from '/core/shared/mart-categories.js';
 import { showToast } from '/core/shared/html.js';
 import { initPortalAuthGate } from '/core/shared/portal-auth-gate.js';
+import { getMartOrderStatusMeta, MART_ORDER_TIMELINE } from '/core/shared/mart-order-status.js';
 
 const SESSION_KEY = 'aitip_mart_b2b_facility';
 const FACILITY_TYPE_KO = {
@@ -447,9 +448,8 @@ async function render() {
       const detailOrd = detailOrderId ? myOrders.find(x => x.order_id === detailOrderId) : null;
       if (!detailOrd) return '';
       const isEditable = detailOrd.status === 'REQUESTED';
-      const steps = ['REQUESTED', 'PICKING', 'PACKED', 'DELIVERED'];
-      const stepLabels = { REQUESTED: '신규접수', PICKING: '피킹중', PACKED: '포장완료', DELIVERED: '배송완료', CANCELLED: '발주취소' };
-      const curIdx = steps.indexOf(detailOrd.status);
+      const curMeta = getMartOrderStatusMeta(detailOrd.status);
+      const curIdx = MART_ORDER_TIMELINE.indexOf(curMeta.code);
       return `
         <div class="modal-bg" id="b2b-order-detail-bg">
           <div class="modal-sheet">
@@ -460,15 +460,15 @@ async function render() {
               </div>
               <button type="button" class="sub-chip" id="btn-b2b-close-ord-detail">닫기</button>
             </div>
-            ${detailOrd.status === 'CANCELLED' ? `
+            ${curMeta.code === 'CANCELLED' ? `
               <div style="padding:8px 10px;border-radius:8px;background:#fef2f2;color:#b91c1c;font-size:12px;font-weight:700;margin-bottom:10px;">취소된 발주서입니다.</div>
             ` : `
               <div class="order-steps">
-                ${steps.map((st, idx) => `<div class="order-step ${idx < curIdx ? 'done' : (idx === curIdx ? 'current' : '')}">${stepLabels[st]}</div>`).join('')}
+                ${MART_ORDER_TIMELINE.map((st, idx) => `<div class="order-step ${idx < curIdx ? 'done' : (idx === curIdx ? 'current' : '')}">${esc(getMartOrderStatusMeta(st).label)}</div>`).join('')}
               </div>
             `}
             <div style="font-size:12px;color:#475569;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px;margin-bottom:10px;line-height:1.6;">
-              <div><b>배송 예정일:</b> ${esc(detailOrd.delivery_date || '-')} · <b>상태:</b> ${esc(stepLabels[detailOrd.status] || detailOrd.status)}</div>
+              <div><b>배송일:</b> ${esc(detailOrd.delivery_date || '-')} · <b>배송 상태:</b> ${esc(curMeta.label)}</div>
               <div><b>결제 구분:</b> ${esc(detailOrd.payment_method || '-')} · <b>총 발주액:</b> <b style="color:#065f46;">${Number(detailOrd.total_amount || 0).toLocaleString()}원</b></div>
               ${detailOrd.memo ? `<div><b>요청사항:</b> ${esc(detailOrd.memo)}</div>` : ''}
             </div>
