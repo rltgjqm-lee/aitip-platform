@@ -509,6 +509,19 @@ export async function renderMartOrdersView(container, channel = 'ONLINE', opts =
     currentPage = 1;
     renderMartOrdersView(container, channel);
   };
+  const syncOrdDateModeUi = () => {
+    const s = container.querySelector('#ord-start-date')?.value || '';
+    const e = container.querySelector('#ord-end-date')?.value || '';
+    const t = getTodayKst();
+    dateMode = (s === t && e === t) ? 'TODAY' : (s === getMonthStartKst() && e === t) ? 'MONTH' : 'RANGE';
+    container.querySelectorAll('.btn-ord-date-mode').forEach(b => {
+      const active = b.dataset.mode === dateMode;
+      b.classList.toggle('mc-btn-primary', active);
+      b.classList.toggle('mc-btn-secondary', !active);
+    });
+  };
+  container.querySelector('#ord-start-date')?.addEventListener('change', syncOrdDateModeUi);
+  container.querySelector('#ord-end-date')?.addEventListener('change', syncOrdDateModeUi);
   container.querySelector('#btn-ord-search-apply')?.addEventListener('click', applyOrdRange);
   container.querySelector('#ord-search-q')?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); applyOrdRange(); }

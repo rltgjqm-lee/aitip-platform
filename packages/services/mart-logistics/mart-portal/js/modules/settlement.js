@@ -375,6 +375,19 @@ export async function renderMartSettlementView(container) {
       await loadRange();
       render();
     };
+    const syncStlDateModeUi = () => {
+      const s = container.querySelector('#stl-start-date')?.value || '';
+      const e = container.querySelector('#stl-end-date')?.value || '';
+      const today = getTodayKst();
+      dateMode = (s === today && e === today) ? 'TODAY' : (s === getMonthStartKst() && e === today) ? 'MONTH' : 'RANGE';
+      container.querySelectorAll('.btn-stl-date-mode').forEach(b => {
+        const active = b.dataset.mode === dateMode;
+        b.classList.toggle('mc-btn-primary', active);
+        b.classList.toggle('mc-btn-secondary', !active);
+      });
+    };
+    container.querySelector('#stl-start-date')?.addEventListener('change', syncStlDateModeUi);
+    container.querySelector('#stl-end-date')?.addEventListener('change', syncStlDateModeUi);
     container.querySelector('#stl-apply')?.addEventListener('click', applyStlRange);
     searchEl?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); applyStlRange(); }
