@@ -328,6 +328,18 @@ export async function renderMartOrdersView(container, channel = 'ONLINE', opts =
     }
   }
 
+  // 주문 취소 (재고 · 행사 한정수량 자동 복원)
+  container.querySelector('#btn-cancel-mart-order')?.addEventListener('click', async (e) => {
+    const orderId = e.currentTarget.dataset.id;
+    if (!orderId) return;
+    if (!window.confirm('이 주문을 취소하시겠습니까?\n취소 시 차감된 재고와 행사 한정수량이 자동 복원됩니다.')) return;
+    await martApi.updateOrderStatus(orderId, 'CANCELLED');
+    drawerMode = 'NONE';
+    selectedOrderId = '';
+    showToast('주문이 취소되었으며 재고·행사수량이 자동 복원되었습니다.', 'success');
+    await renderMartOrdersView(container, channel);
+  });
+
   // 드로어 열기/닫기
   container.querySelectorAll('.mc-ord-row, .btn-ord-detail').forEach(el => {
     el.addEventListener('click', () => {

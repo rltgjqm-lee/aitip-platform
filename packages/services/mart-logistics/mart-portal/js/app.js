@@ -8,6 +8,7 @@
  *  5. settle   : 위탁 정산 & 보조금 대사 (2단계 확장 예정)
  */
 
+import { renderMartDashboardView } from './modules/dashboard.js';
 import { renderMartInfoView } from './modules/mart-info.js';
 import { renderMartCatalogView } from './modules/catalog.js';
 import { renderMartPrepView } from './modules/prep-catalog.js';
@@ -21,10 +22,16 @@ import { renderMartSettlementView } from './modules/settlement.js';
 import { renderMartPwaControlView } from './modules/pwa-control.js';
 import { initMartAuthGate } from './modules/auth-gate.js';
 
-let currentView = 'catalog';
+let currentView = 'dashboard';
+
+function closeMobileSidebar() {
+  document.querySelector('.sidebar')?.classList.remove('mobile-open');
+  document.getElementById('mart-sidebar-backdrop')?.classList.remove('show');
+}
 
 function navigateToMartView(view, opts = {}) {
   currentView = view || 'catalog';
+  closeMobileSidebar();
   document.querySelectorAll('.sidebar-nav .nav-item').forEach(x => {
     const matched = x.getAttribute('data-view') === currentView;
     x.classList.toggle('active', matched);
@@ -45,6 +52,17 @@ document.addEventListener('mart:navigate', (e) => {
 });
 
 document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('btn-mart-mobile-menu')?.addEventListener('click', () => {
+    const sb = document.querySelector('.sidebar');
+    const bd = document.getElementById('mart-sidebar-backdrop');
+    if (sb && bd) {
+      const opening = !sb.classList.contains('mobile-open');
+      sb.classList.toggle('mobile-open', opening);
+      bd.classList.toggle('show', opening);
+    }
+  });
+  document.getElementById('mart-sidebar-backdrop')?.addEventListener('click', closeMobileSidebar);
+
   document.querySelectorAll('.nav-group-header').forEach(btn => {
     btn.addEventListener('click', () => {
       const grp = btn.closest('.nav-group');
@@ -126,7 +144,9 @@ async function renderCurrentView(opts = {}) {
   const container = document.getElementById('mart-main-container');
   if (!container) return;
 
-  if (currentView === 'mart-info') {
+  if (currentView === 'dashboard') {
+    await renderMartDashboardView(container);
+  } else if (currentView === 'mart-info') {
     await renderMartInfoView(container);
   } else if (currentView === 'catalog') {
     await renderMartCatalogView(container);

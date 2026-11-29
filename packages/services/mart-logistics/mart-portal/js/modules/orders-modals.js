@@ -83,7 +83,12 @@ export function renderOrderDetailDrawerHtml({ selectedOrder, BUYER_LABEL, SOURCE
           </div>
         </div>
         <div class="mc-drawer-footer" style="justify-content: space-between;">
-          <button type="button" class="mc-btn-secondary btn-print-order" data-id="${esc(selectedOrder.order_id)}">전표 · 명세표 출력</button>
+          <div style="display: flex; gap: 6px;">
+            <button type="button" class="mc-btn-secondary btn-print-order" data-id="${esc(selectedOrder.order_id)}">전표 · 명세표 출력</button>
+            ${selMeta.code !== 'DELIVERED' && selMeta.code !== 'CANCELLED' ? `
+              <button type="button" class="mc-btn-secondary" id="btn-cancel-mart-order" data-id="${esc(selectedOrder.order_id)}" style="color: #b91c1c; border-color: #fecaca;">주문 취소</button>
+            ` : ''}
+          </div>
           <div style="display: flex; gap: 8px;">
             <button type="button" class="mc-btn-secondary" id="btn-cancel-ord-drawer">닫기</button>
             ${selMeta.next ? `

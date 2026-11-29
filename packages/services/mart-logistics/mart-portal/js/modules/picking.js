@@ -6,13 +6,76 @@
 import { martApi } from '../api.js';
 import { formatShortOrderNo } from '../utils/order-format.js';
 import { openMartPrintModal } from './mart-receipt.js';
-import { escapeHtml } from '../utils/html.js';
+import { escapeHtml, showToast } from '../utils/html.js';
 import { getMartOrderStatusMeta } from '/core/shared/mart-order-status.js';
 import { getTodayKst } from '/core/shared/date-range.js';
 
 let selectedDate = '';
 let showAggregate = false;
 let detailOrderId = '';
+const pickedKeys = new Set();
+
+function openPickingPrintWindow({ mart, orders, summaryItems, targetDate }) {
+  const win = window.open('', '_blank', 'width=900,height=900');
+  if (!win) {
+    showToast('팝업이 차단되었습니다. 브라우저 팝업 허용 후 다시 시도해 주세요.', 'warn');
+    return;
+  }
+  const tempLabel = (t) => t === 'REFRIGERATED' ? '냉장' : t === 'FROZEN' ? '냉동' : '상온';
+  const sortedSummary = [...summaryItems].sort((a, b) => String(a.storage_temp || '').localeCompare(String(b.storage_temp || '')));
+  win.document.write(`<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><title>피킹 지시서</title>
+    <style>
+      body { font-family: 'Malgun Gothic', sans-serif; color: #0f172a; margin: 20px; }
+      h1 { font-size: 22px; margin: 0 0 6px; }
+      .meta { font-size: 14px; color: #475569; margin-bottom: 16px; }
+      h2 { font-size: 17px; margin: 18px 0 8px; border-bottom: 2px solid #0f172a; padding-bottom: 4px; }
+      table { width: 100%; border-collapse: collapse; font-size: 15px; }
+      th, td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; }
+      th { background: #f1f5f9; font-weight: 800; }
+      .num { text-align: right; font-weight: 800; }
+      .chk { text-align: center; font-size: 18px; width: 42px; }
+      @media print { .no-print { display: none; } }
+    </style></head><body>
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <div>
+        <h1>${escapeHtml(mart.mart_name || '하나로마트')} — 매장 피킹 지시서</h1>
+        <div class="meta">기준일: ${escapeHtml(targetDate || '피킹 대기 전체')} · 주문 ${orders.length}건 · 총 ${summaryItems.length}품목</div>
+      </div>
+      <button type="button" id="btn-do-print" class="no-print" style="padding:10px 18px;font-size:15px;font-weight:700;cursor:pointer;">인쇄하기</button>
+    </div>
+    <h2>1. 매대별 품목 합계 체크리스트 (큰글씨)</h2>
+    <table>
+      <thead><tr><th class="chk">확인</th><th>보관</th><th>품목명</th><th class="num">피킹 수량</th><th>전처리 · 검수 기준</th></tr></thead>
+      <tbody>
+        ${sortedSummary.map(it => `
+          <tr>
+            <td class="chk">□</td>
+            <td><b>${tempLabel(it.storage_temp)}</b></td>
+            <td><b>${escapeHtml(it.name)}</b></td>
+            <td class="num">${it.total_actual_qty} ${escapeHtml(it.uom || '개')}</td>
+            <td>${escapeHtml(it.prep_method || it.inspection_note || '-')}</td>
+          </tr>
+        `).join('')}
+      </tbody>
+    </table>
+    <h2>2. 수요처(주문)별 세부 내역</h2>
+    <table>
+      <thead><tr><th class="chk">완료</th><th>주문번호</th><th>수요처</th><th>품목 · 수량</th></tr></thead>
+      <tbody>
+        ${orders.map(o => `
+          <tr>
+            <td class="chk">□</td>
+            <td>${escapeHtml(formatShortOrderNo(o.order_id))}</td>
+            <td><b>${escapeHtml(o.buyer_name || '-')}</b></td>
+            <td>${(o.items || []).map(it => `${escapeHtml(it.name)} <b>× ${it.actual_qty !== undefined ? it.actual_qty : it.qty}${escapeHtml(it.uom || '개')}</b>`).join(', ')}</td>
+          </tr>
+        `).join('')}
+      </tbody>
+    </table>
+  </body></html>`);
+  win.document.close();
+  win.document.getElementById('btn-do-print')?.addEventListener('click', () => win.print());
+}
 
 function renderTempPill(temp) {
   if (temp === 'REFRIGERATED') return '<span class="mc-pill mc-pill-blue">냉장</span>';
@@ -44,6 +107,7 @@ export async function renderMartPickingView(container) {
           <input type="date" id="pick-date-filter" class="mc-select" value="${escapeHtml(selectedDate)}" title="배송일 필터" />
           <button type="button" class="mc-btn-secondary" id="btn-pick-clear-date">초기화</button>
           <button type="button" class="mc-btn-secondary" id="btn-toggle-pick-agg">${showAggregate ? '품목 합계 닫기' : `금일 품목 합계 (${summaryItems.length}종)`}</button>
+          <button type="button" class="mc-btn-primary" id="btn-print-picking-sheet">피킹 지시서 인쇄</button>
         </div>
       </div>
 
@@ -104,6 +168,7 @@ export async function renderMartPickingView(container) {
             <table class="mc-table">
               <thead>
                 <tr>
+                  <th style="width: 44px; text-align: center;">담기</th>
                   <th>품목명</th>
                   <th>보관</th>
                   <th style="text-align: right;">주문 수량</th>
@@ -118,9 +183,13 @@ export async function renderMartPickingView(container) {
                   const pid = it.product_id || it.name;
                   const actual = it.actual_qty !== undefined ? it.actual_qty : it.qty;
                   const rowKey = `${ord.order_id}__${idx}`;
+                  const isPicked = pickedKeys.has(rowKey);
                   return `
-                    <tr>
-                      <td><strong>${escapeHtml(it.name || it.sku_name)}</strong></td>
+                    <tr style="${isPicked ? 'background: #f0fdf4;' : ''}">
+                      <td style="text-align: center;">
+                        <input type="checkbox" class="chk-pick-done" data-row-key="${escapeHtml(rowKey)}" ${isPicked ? 'checked' : ''} style="width: 18px; height: 18px; cursor: pointer;" title="매대 담기 완료 체크" />
+                      </td>
+                      <td><strong style="${isPicked ? 'text-decoration: line-through; color: #166534;' : ''}">${escapeHtml(it.name || it.sku_name)}</strong></td>
                       <td>${renderTempPill(it.storage_temp)}</td>
                       <td class="mc-num">${it.qty} ${escapeHtml(it.uom || it.unit || '개')}</td>
                       <td class="mc-num">
@@ -255,6 +324,21 @@ export async function renderMartPickingView(container) {
   container.querySelector('#btn-toggle-pick-agg')?.addEventListener('click', () => {
     showAggregate = !showAggregate;
     renderMartPickingView(container);
+  });
+  container.querySelector('#btn-print-picking-sheet')?.addEventListener('click', () => {
+    if (orders.length === 0) {
+      showToast('인쇄할 피킹 대기 주문이 없습니다.', 'warn');
+      return;
+    }
+    openPickingPrintWindow({ mart, orders, summaryItems, targetDate: selectedDate });
+  });
+  container.querySelectorAll('.chk-pick-done').forEach(chk => {
+    chk.addEventListener('change', () => {
+      const k = chk.dataset.rowKey;
+      if (chk.checked) pickedKeys.add(k);
+      else pickedKeys.delete(k);
+      renderMartPickingView(container);
+    });
   });
 
   container.querySelectorAll('.btn-apply-adjust').forEach(btn => {

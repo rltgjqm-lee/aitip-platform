@@ -8,6 +8,7 @@ import { martApi } from '../api.js';
 import { formatShortOrderNo } from '../utils/order-format.js';
 import { openMartPrintModal } from './mart-receipt.js';
 import { paginateArray, renderMartPaginationHtml, bindMartPaginationEvents } from '../utils/pagination.js';
+import { downloadExcelCsv } from '../utils/excel-csv.js';
 import { escapeHtml, bindStopPropagation, showToast } from '../utils/html.js';
 import {
   getTodayKst,
@@ -60,6 +61,7 @@ export async function renderMartSettlementView(container) {
   let currentPage = 1;
   let pageSize = 10;
   let detailOrderId = '';
+  let orgSummaryOpen = false;
 
   let data = {};
   let t = {};
@@ -134,8 +136,9 @@ export async function renderMartSettlementView(container) {
             <h1>결제 · 정산 내역</h1>
             <span class="mc-count-pill">${escapeHtml(data.mart?.mart_name || '하나로마트')}</span>
           </div>
-          <div style="font-size: 12.5px; color: #64748b;">
-            일반고객(B2C) · 기관(B2B) 결제수단 · 면세/과세 자동 분리 기준
+          <div class="mc-header-actions">
+            <button type="button" class="mc-btn-secondary" id="btn-stl-org-summary">기관별 합산표</button>
+            <button type="button" class="mc-btn-primary" id="btn-stl-export-csv">정산 엑셀(CSV) 다운로드</button>
           </div>
         </div>
 
@@ -306,6 +309,70 @@ export async function renderMartSettlementView(container) {
             </div>
           </div>
         ` : ''}
+
+        ${orgSummaryOpen ? (() => {
+          const map = new Map();
+          for (const r of rows) {
+            const key = r.buyer_name || '미지정';
+            const cur = map.get(key) || { buyer: key, group: getCustomerMeta(r).label, count: 0, exempt: 0, taxable: 0, sales: 0, settle: 0 };
+            cur.count += 1;
+            cur.exempt += Number(r.exempt_amount || 0);
+            cur.taxable += Number(r.taxable_amount || 0);
+            cur.sales += Number(r.exempt_amount || 0) + Number(r.taxable_amount || 0);
+            cur.settle += Number(r.mart_settlement || 0);
+            map.set(key, cur);
+          }
+          const summaryList = Array.from(map.values()).sort((a, b) => b.sales - a.sales);
+          return `
+            <div class="mc-drawer-backdrop" id="mc-org-sum-backdrop">
+              <div class="mc-drawer mc-drawer--wide" style="width: min(760px, 95vw);">
+                <div class="mc-drawer-header">
+                  <div>
+                    <h2>수요처 · 기관별 기간 합산표</h2>
+                    <div style="font-size: 12px; color: #64748b; margin-top: 2px;">조회 기간: ${escapeHtml(startDate)} ~ ${escapeHtml(endDate)} · 총 ${summaryList.length}개처 (${rows.length}건)</div>
+                  </div>
+                  <button type="button" class="mc-drawer-close" id="btn-close-org-sum">×</button>
+                </div>
+                <div class="mc-drawer-body">
+                  <div class="mc-table-wrap">
+                    <table class="mc-table">
+                      <thead>
+                        <tr>
+                          <th>수요처 / 기관명</th>
+                          <th>구분</th>
+                          <th style="text-align: right;">건수</th>
+                          <th style="text-align: right;">면세 합계</th>
+                          <th style="text-align: right;">과세 합계</th>
+                          <th style="text-align: right;">총 청구액</th>
+                          <th style="text-align: right;">마트 정산액</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${summaryList.length === 0 ? `
+                          <tr><td colspan="7" style="text-align: center; padding: 32px; color: #64748b;">조회 기간 내 합산할 내역이 없습니다.</td></tr>
+                        ` : summaryList.map(s => `
+                          <tr>
+                            <td><strong>${escapeHtml(s.buyer)}</strong></td>
+                            <td><span class="mc-pill mc-pill-gray">${escapeHtml(s.group)}</span></td>
+                            <td class="mc-num">${s.count}건</td>
+                            <td class="mc-num">${s.exempt.toLocaleString()}원</td>
+                            <td class="mc-num">${s.taxable.toLocaleString()}원</td>
+                            <td class="mc-num"><strong>${s.sales.toLocaleString()}원</strong></td>
+                            <td class="mc-num" style="font-weight: 800; color: #007749;">${s.settle.toLocaleString()}원</td>
+                          </tr>
+                        `).join('')}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+                <div class="mc-drawer-footer" style="justify-content: space-between;">
+                  <button type="button" class="mc-btn-primary" id="btn-dl-org-sum-csv">기관별 합산표 CSV 다운로드</button>
+                  <button type="button" class="mc-btn-secondary" id="btn-cancel-org-sum">닫기</button>
+                </div>
+              </div>
+            </div>
+          `;
+        })() : ''}
       </div>
     `;
 
@@ -434,6 +501,68 @@ export async function renderMartSettlementView(container) {
     });
     container.querySelector('#btn-print-stl-detail')?.addEventListener('click', () => {
       if (detailOrder) openMartPrintModal(detailOrder, mart);
+    });
+    container.querySelector('#btn-stl-export-csv')?.addEventListener('click', () => {
+      if (rows.length === 0) {
+        showToast('다운로드할 정산 내역이 없습니다.', 'warn');
+        return;
+      }
+      const csvRows = [
+        ['주문번호', '구분', '수요처/기관', '결제방법', '배송일', '면세액', '과세액', '주문합계', '정산공제', '마트정산액'],
+        ...rows.map(r => {
+          const orderSales = Number(r.exempt_amount || 0) + Number(r.taxable_amount || 0);
+          return [
+            formatShortOrderNo(r.order_id),
+            getCustomerMeta(r).label,
+            r.buyer_name || '',
+            getPayMeta(r).label,
+            r.delivery_date || '',
+            Number(r.exempt_amount || 0),
+            Number(r.taxable_amount || 0),
+            orderSales,
+            Number(r.total_fee ?? 0),
+            Number(r.mart_settlement || 0)
+          ];
+        })
+      ];
+      downloadExcelCsv(`마트정산내역_${startDate}_${endDate}.csv`, csvRows);
+      showToast(`정산 내역 ${rows.length}건을 CSV로 다운로드했습니다.`, 'success');
+    });
+    container.querySelector('#btn-stl-org-summary')?.addEventListener('click', () => {
+      orgSummaryOpen = true;
+      render();
+    });
+    const closeOrgSum = () => {
+      orgSummaryOpen = false;
+      render();
+    };
+    container.querySelector('#btn-close-org-sum')?.addEventListener('click', closeOrgSum);
+    container.querySelector('#btn-cancel-org-sum')?.addEventListener('click', closeOrgSum);
+    container.querySelector('#mc-org-sum-backdrop')?.addEventListener('click', (e) => {
+      if (e.target.id === 'mc-org-sum-backdrop') closeOrgSum();
+    });
+    container.querySelector('#btn-dl-org-sum-csv')?.addEventListener('click', () => {
+      const map = new Map();
+      for (const r of rows) {
+        const key = r.buyer_name || '미지정';
+        const cur = map.get(key) || { buyer: key, group: getCustomerMeta(r).label, count: 0, exempt: 0, taxable: 0, sales: 0, settle: 0 };
+        cur.count += 1;
+        cur.exempt += Number(r.exempt_amount || 0);
+        cur.taxable += Number(r.taxable_amount || 0);
+        cur.sales += Number(r.exempt_amount || 0) + Number(r.taxable_amount || 0);
+        cur.settle += Number(r.mart_settlement || 0);
+        map.set(key, cur);
+      }
+      const list = Array.from(map.values()).sort((a, b) => b.sales - a.sales);
+      if (list.length === 0) {
+        showToast('다운로드할 합산 내역이 없습니다.', 'warn');
+        return;
+      }
+      downloadExcelCsv(`기관별정산합산표_${startDate}_${endDate}.csv`, [
+        ['수요처/기관명', '구분', '주문건수', '면세합계', '과세합계', '총청구액', '마트정산액'],
+        ...list.map(s => [s.buyer, s.group, s.count, s.exempt, s.taxable, s.sales, s.settle])
+      ]);
+      showToast(`기관별 합산표 ${list.length}개처를 CSV로 다운로드했습니다.`, 'success');
     });
   }
 
