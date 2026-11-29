@@ -1,7 +1,7 @@
 # 🚀 AITIP-Platform 마스터 핸드오버 및 실무 개발 지침서 (HANDOVER)
 
-> **문서 번호**: AITIP-HANDOVER-2026-V35  
-> **최종 갱신 일시**: 2026-11-26 16:35 (KST)  
+> **문서 번호**: AITIP-HANDOVER-2026-V36  
+> **최종 갱신 일시**: 2026-11-29 17:45 (KST)  
 > **시스템 규격**: STD-ENTERPRISE-MASTER-2026-V26 (전사 8대 계층형 UID & 통계청 KSIC-11 5자리 법정코드 결합, 주소 엔진 ➔ 관할 총판·대리점 자동 매핑 거버넌스, $O(1)$ 핀포인트 조회, UI 숨김 표시 및 토글 관제, 소상공인 본체 코어 & AITIP 단말기 연동, 경로당·마을 공동구매 메커니즘, 쿼드러플 디스패칭, 결품 듀얼 영수증, CS 분쟁, 알림톡/0504, MDM/OTA, 경영BI/수요예측 완전 통합, 전사 이모티콘 100% 완전 박멸, 물음표 커서 영구 퇴출, 전사 테이블 1열 상호명/관리코드 전진 배치, 가맹점 상세 관제 SSOT 모달 완성, MQTT-하드웨어 기술 규격서 증보 v1.1.0 완비, MQTT 실시간 중추망 3대 파이프라인 E2E 100% 가동, 전사 8대 계층형 UID 일원화 정규화 완결, 카카오 최신 CDN t1.kakaocdn.net 및 PWA 서비스 워커 sw.js 캐시 판올림 전사 7개 프로젝트 100% GitHub 푸시 완료, Cloudflare Pages 서버리스 한계 규명 및 TryCloudflare 퀵 터널 원격 실물 테스트 체계 완비, 슈퍼관리자 단순 조회를 탈피한 4대 축 실무형 통합 관제탑 Control Tower 고도화 로드맵 수립)  
 > **개발 행동 강령**: `AGENTS.md` (절대 신조: 상생 신뢰, 정직한 조언, 거짓말/꼼수 금지, 사전 보고·승인제, UID 무결성 사수, ESM/API 계층화)  
 > **프로젝트 위치**: `C:\Users\user\Desktop\aitip-platform`  
@@ -1019,8 +1019,48 @@ aitip-platform/
 >   1. **비밀번호 변경 UI 및 운영 계정 비밀번호 강화**: 현재 테스트용 시드 비밀번호는 크롬 유출 DB 경고 대상이므로, 운영 전환 전 고유 비밀번호로 변경(`scripts/seed-auth-users.mjs --apply`) 및 포털 상단 `[비밀번호 변경]` 모달 구현 권장.
 >   2. **`C005` 식약처 바코드 잔여 일일 분할 적재**: 다음 배치 `node scripts/import-c005-barcodes.mjs --apply --offset=14000 --limit=2000` (누적 `18,994건`, `HACCP 5,206` + `MFDS 13,788`).
 >   3. **실결제(PG) 어댑터 연동 및 정산 대사 고도화**: 결품 정정 시 PG 부분취소 자동 호출, 기관 B2B 후불 여신 정산서 PDF 출력.
->   4. **소비자 공개 전환 시 체크포인트**: 현재 테스트 보호를 위해 `/mart/pwa/`, `/mart/b2b/`, `/food/pwa/`에도 `initPortalAuthGate`가 걸려 있으므로, 대외 소비자 공개 시 각 `pwa-app.js`/`b2b-app.js`의 `initPortalAuthGate` 호출만 해제하면 즉시 공개 전환 가능.
->   5. **후속 단계(라이더 앱 연동 시)**: `MEDIA_PRIVATE` 비공개 증빙 서명 조회 엔드포인트 및 `mart-logistics` MQTT 브릿지 연결.
+>   4. **소비자 공개 전환 시 체크포인트**: 현재 테스트 보호를 위해 `/mart/pwa/`, `/mart/b2b/`, `/food/pwa/`에도 `initPortalAuthGate`가 걸려 있으므로, 대외 소비자 공개 시 각 `pwa-app.js`/`b2b-app.js`의 `initPortalAuthGate` 호출만 해제하면 즉시 공개 전환 가능. *(→ 2026-11-29 V36에서 `/mart/pwa/`는 일반 소비자 공개 전환 완료)*
+>   5. **후속 단계(라이더 앱 연동 시)**: `MEDIA_PRIVATE` 비공개 증빙 서명 조회 엔드포인트 및 `mart-logistics` MQTT 브릿지 연결. *(→ 2026-11-29 V36에서 `/api/mart/media/private/*` 인증 전용 조회 구현 완료)*
+
+---
+
+### 32) 마트 현장 운영 고도화(1·2차), D1 사원/배차 · R2 비공개 WebP PoD 실연동, 3모드 날짜 가드, SRP 분할 및 소비자 PWA 공개 정상화 (2026-11-29)
+
+> **다음 AI를 위한 현재 상태 요약 (2026-11-29 17:45 기준, `main` HEAD: `b1ee7fc`, 프로덕션 배포: `https://8c022f1b.aitip-platform.pages.dev` / `https://aitip-platform.pages.dev`, 단 `b1ee7fc` `picking.js` UI 개선은 푸시 완료·다음 배포에 포함 예정)**:
+> - **완료 항목 A — 특가 진열대 단순화 · 소비자 PWA 정상화 · 전단 3분류 가드 (`72d28b8`, `17aa5a2`, `abde336`, `e4862a8`)**:
+>   1. **특가 진열대 UI 단순화 & 버그 수정**: `pwa-control.js` 일정(날짜+요일, 시·분 제거), 4종 프리셋, `[저장 후 바로 상품 선택]`, 미리보기 `[홈]`/`[전단]` 토글, 상품 0건 경고 추가. `pwa-app.js` 진열대 가격 장바구니 불일치(`data-shelf-price`), `COUNTDOWN` 날짜 마감 계산(`getDeadlineBadgeText`), `FLYER` 탭 필터 누수 수정. `channel-assign.js` 라벨 `공통 (기본정보)` 정리.
+>   2. **소비자 PWA(`/mart/pwa/`) 공개 정상화 및 정액 할인 배지 수정 (`e4862a8`)**:
+>      - `mart-pwa/js/pwa-app.js`에 잘못 남아 있던 관리자용 `initPortalAuthGate`를 완전 제거(`mart-pwa/index.html?v=20261129_public`)하여 소비자 몰 및 미리보기 하단에 점장 로그인 바가 뜨지 않고 비회원·일반 고객이 즉시 이용 가능하도록 정상화.
+>      - `packages/core/shared/mart-promo-display.js`: `FIXED_AMOUNT`/`AMOUNT` 정액 할인에서 `discount_value`가 `%`로 잘못 떨어져 `1000% 특가`로 표시되던 버그를 **`1,000원 할인`**으로 수정.
+>   3. **전단 일괄 등록 3분류 가드 & 오염 상품 정리 (`abde336`)**:
+>      - `mart-commerce-handler.mjs` `isPromoGroupPhrase` 가드 + `flyer-promo.js` 3분류(`MATCHED_EXISTING`, `NEW_PRODUCT` opt-in 체크박스, `PROMO_GROUP_TEXT` 원천 차단). 오염 행(`농심 스낵 4종 4개 구매 시`, `mrt_sku_1794886036478_2`) 원격·로컬 D1 및 `mart_data.json`에서 삭제 완료.
+> - **완료 항목 B — 전사 3모드 날짜 필터 + 서버 3개월(92일) D1 가드 · SSOT 단일화 · SRP 분할 (`f6d96c4` ~ `db87aed`)**:
+>   1. **3모드 날짜 필터 & 서버 92일 인덱스 범위 가드**: `오늘` / `월별(<input type="month">)` / `기간별(<input type="date"> ~ <input type="date">`, 최대 92일, `전체` 버튼 금지) 표준을 글로벌 스킬(`aitip-ui-standard`, `aitip-cf-backend`)과 `mart-d1-adapter.mjs`·`mart-commerce-handler.mjs`·`orders.js`·`settlement.js`에 반영.
+>   2. **SSOT 공용 모듈 신설 & 대형 마트 모듈 3종 SRP 분할**:
+>      - `packages/core/shared/mart-order-status.js` (`MART_ORDER_STATUS`, `MART_ORDER_TIMELINE`, `getMartOrderStatusMeta`), `packages/core/shared/date-range.js` 신설, 전사 인라인 `on*=` **0건** 달성.
+>      - `orders.js` + `orders-modals.js`, `pwa-control.js` + `pwa-control-modals.js`, `mart-pwa/js/pwa-app.js` + `pwa-views.js` 분할 완료.
+> - **완료 항목 C — 마트 현장 운영 기능(1·2차) + D1 사원·배차 · R2 비공개 WebP PoD 실연동 (`2b3d4fd`, `e2b4e9d`, `b1ee7fc`)**:
+>   1. **D1 마이그레이션 `0004_mart_staff_delivery_pod.sql` 원격/로컬 적용 완료**: `mart_staff` 테이블 + `idx_mart_staff_mart` + `orders` 5개 컬럼(`assigned_staff_id`, `assigned_staff_name`, `pod_media_id`, `pod_image_url`, `delivered_at`) 추가 (원격 `aitip-core-db` **18개 테이블**, `6.75 MB`).
+>   2. **사원 관리 · 배송 배정 · PoD 비공개 WebP 전 구간 실연동 (`e2b4e9d`)**:
+>      - `GET/POST/PATCH/DELETE /api/mart/staff` D1 `mart_staff` 실연동 (계층형 UID `${martId}-U001`, 테넌트 403 가드).
+>      - `PATCH /api/mart/orders/assign` 신설 → `boxing.js` 임시 `localStorage` 배정 로직 완전 제거 후 D1 저장.
+>      - `boxing.js` `[사진 첨부 완료]` / `[사진 촬영 · 첨부]` → 브라우저 `fileToWebpDataUrl()` WebP 변환 → `POST /api/mart/media/upload`(`owner_type: 'DELIVERY'`) → R2 비공개 버킷(`MEDIA_PRIVATE`) 저장 → `orders.pod_media_id`/`pod_image_url`/`delivered_at` 갱신 → 인증 전용 `GET /api/mart/media/private/*` (테넌트 접두사 검증) 열람.
+>      - `mart-auth-guard.mjs`: `MART_PICKER` 역할도 사원 조회, 배정, PoD 업로드·열람 가능하도록 RBAC 보강.
+>   3. **마트 포털 운영 편의 기능 (`2b3d4fd`, `e4862a8`, `b1ee7fc`)**:
+>      - `0. 오늘의 운영 현황` (`modules/dashboard.js`, 기본 랜딩, 좌측 사이드바 상단 1줄 단일 메뉴), `[주문 취소]`(원자적 재고/행사 복원), 정산 CSV·기관별 합산표, 피킹 지시서 인쇄·`피킹 확인` 체크박스·주문 카드 `[접기/펼치기]`, 모바일/태블릿(`<960px`) 햄버거 사이드바 토글.
+> - **완료 항목 D — 식약처 `C005` 바코드 추가 적재 (2026-11-29)**:
+>   - `node scripts/import-c005-barcodes.mjs --apply --offset=16000 --limit=2000` 완료 (`+1,981건`).
+>   - 원격 D1 `shared_barcode_catalog` 누적 실측: **`22,955건`** (`HACCP 5,206` + `MFDS 17,749`, DB `6.75 MB`).
+> - **실측 검증 결과 (2026-11-29)**:
+>   - `node scripts/run-regression-tests.mjs`: **6/6 PASS (FAIL 0)**.
+>   - 운영 프로덕션(`https://aitip-platform.pages.dev`): `/api/mart/staff`, `/api/mart/orders/assign`, `/api/mart/media/private/*` 미인증 시 모두 `401` 정상 차단 확인.
+> - **미구현·제약 사항 (Gap) 및 다음 세션 최우선 과제 (Next Steps)**:
+>   1. **[최우선 — 내일 업무 안건] 결제 연동 아키텍처 설계 및 구현 검토**:
+>      - 일반 소비자(B2C) PG 결제 연동 및 피킹 결품·중량 정정(`DOC-11`)과 연계된 부분취소/차액 정산 흐름.
+>      - 기관·경로당(B2B) 보조금·월말 후불 여신 결제 및 정산서 연계 흐름.
+>   2. **운영 배포 반영 대기**: 커밋 `b1ee7fc` (`picking.js` `피킹 확인`·카드 `[접기/펼치기]`·드로어 한글 상태)은 Git 푸시 완료 상태이며, 다음 배포 시 함께 프로덕션 반영 예정.
+>   3. **3차 운영 보강 (보류 중)**: `MART_PICKER` 사이드바 메뉴 가시성 제한, 포털 상단 `[비밀번호 변경]` 모달/API, 참여기관(시니어클럽·경로당) 사용자 매뉴얼 작성.
+>   4. **`C005` 식약처 바코드 일일 분할 적재**: 다음 실행 명령 `node scripts/import-c005-barcodes.mjs --apply --offset=18000 --limit=2000`.
 
 
 
