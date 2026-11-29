@@ -9,38 +9,13 @@ import { downloadExcelCsv, readCsvOrTextFile, parseDelimitedRows } from '../util
 import { formatShortOrderNo } from '../utils/order-format.js';
 import { paginateArray, renderMartPaginationHtml, bindMartPaginationEvents } from '../utils/pagination.js';
 import { esc, bindStopPropagation, showToast } from '../utils/html.js';
-
-function getTodayKst() {
-  const now = new Date();
-  const kst = new Date(now.getTime() + (9 * 60 + now.getTimezoneOffset()) * 60000);
-  const y = kst.getFullYear();
-  const m = String(kst.getMonth() + 1).padStart(2, '0');
-  const d = String(kst.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function getMonthBounds(ym) {
-  const [yStr, mStr] = String(ym || getTodayKst().slice(0, 7)).split('-');
-  const y = Number(yStr) || 2026;
-  const m = Number(mStr) || 1;
-  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  return {
-    start: `${yStr}-${mStr}-01`,
-    end: `${yStr}-${mStr}-${String(lastDay).padStart(2, '0')}`
-  };
-}
-
-function getCurrentMonthKst() {
-  return getTodayKst().slice(0, 7);
-}
-
-function validateMax3Months(s, e) {
-  if (!s || !e) return '시작일과 종료일을 모두 선택해 주세요.';
-  if (s > e) return '시작일이 종료일보다 늦을 수 없습니다.';
-  const diffDays = Math.round((Date.parse(`${e}T00:00:00Z`) - Date.parse(`${s}T00:00:00Z`)) / 86400000);
-  if (diffDays > 92) return '조회 기간은 최대 3개월(92일)까지만 가능합니다.';
-  return '';
-}
+import { getMartOrderStatusMeta } from '/core/shared/mart-order-status.js';
+import {
+  getTodayKst,
+  getCurrentMonthKst,
+  getMonthBounds,
+  validateMax3Months
+} from '/core/shared/date-range.js';
 
 const BUYER_LABEL = {
   INDIVIDUAL: '일반 소비자',
@@ -55,13 +30,6 @@ const SOURCE_LABEL = {
   KAKAO_FAX: '카톡 · 팩스',
   WALK_IN: '매장 방문 수기',
   FACILITY_REGULAR: '기관 정기발주'
-};
-
-const STATUS_META = {
-  REQUESTED: { label: '신규 접수', pill: 'mc-pill-amber', next: 'PICKING', nextLabel: '피킹 시작' },
-  PICKING:   { label: '피킹 중',   pill: 'mc-pill-blue',  next: 'PACKED',  nextLabel: '포장 완료' },
-  PACKED:    { label: '포장 완료', pill: 'mc-pill-green', next: 'DELIVERED', nextLabel: '배송 완료' },
-  DELIVERED: { label: '배송 완료', pill: 'mc-pill-gray',  next: '',        nextLabel: '' }
 };
 
 let searchQuery = '';
@@ -95,6 +63,7 @@ export async function renderMartOrdersView(container, channel = 'ONLINE', opts =
     REQUESTED: channelOrders.filter(o => o.status === 'REQUESTED').length,
     PICKING: channelOrders.filter(o => o.status === 'PICKING').length,
     PACKED: channelOrders.filter(o => o.status === 'PACKED').length,
+    DISPATCHED: channelOrders.filter(o => o.status === 'DISPATCHED').length,
     DELIVERED: channelOrders.filter(o => o.status === 'DELIVERED').length
   };
 
@@ -133,12 +102,13 @@ export async function renderMartOrdersView(container, channel = 'ONLINE', opts =
       </div>
 
       <!-- 배민 B마트 스타일 클릭형 KPI 상태 스트립 -->
-      <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px;">
+      <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px;">
         ${[
           { key: 'ALL', label: '전체 주문', val: counts.ALL, tone: '#0f172a' },
           { key: 'REQUESTED', label: '신규 접수', val: counts.REQUESTED, tone: '#b45309' },
           { key: 'PICKING', label: '피킹 중', val: counts.PICKING, tone: '#0369a1' },
           { key: 'PACKED', label: '포장 완료', val: counts.PACKED, tone: '#007749' },
+          { key: 'DISPATCHED', label: '배송 중', val: counts.DISPATCHED, tone: '#1d4ed8' },
           { key: 'DELIVERED', label: '배송 완료', val: counts.DELIVERED, tone: '#64748b' }
         ].map(k => `
           <button type="button" class="btn-ord-kpi" data-status="${k.key}" style="text-align: left; padding: 12px 14px; border-radius: 10px; cursor: pointer; background: ${statusFilter === k.key ? '#f0fdf4' : '#ffffff'}; border: 1.5px solid ${statusFilter === k.key ? '#007749' : '#e5e7eb'}; transition: all 0.15s;">
@@ -180,9 +150,9 @@ export async function renderMartOrdersView(container, channel = 'ONLINE', opts =
                 <th>주문번호</th>
                 <th>수주 경로 · 수요처</th>
                 <th>품목 요약</th>
-                <th>배송 예정일</th>
+                <th>배송일</th>
                 <th style="text-align: right;">결제 금액</th>
-                <th style="text-align: center;">상태</th>
+                <th style="text-align: center;">배송 상태</th>
                 <th style="text-align: right;">처리 · 출력</th>
               </tr>
             </thead>
@@ -190,7 +160,7 @@ export async function renderMartOrdersView(container, channel = 'ONLINE', opts =
               ${pageInfo.paged.length === 0 ? `
                 <tr><td colspan="7" style="text-align: center; padding: 48px 16px; color: #64748b;">조건에 맞는 주문 내역이 없습니다.</td></tr>
               ` : pageInfo.paged.map(o => {
-                const sm = STATUS_META[o.status] || { label: o.status, pill: 'mc-pill-gray', next: '', nextLabel: '' };
+                const sm = getMartOrderStatusMeta(o.status);
                 const sourceText = SOURCE_LABEL[o.offline_source] || o.offline_source || o.order_channel;
                 const cleanBuyer = String(o.buyer_name || '').replace(/\s*\((?:PWA 주문|PWA 발주)\)\s*/g, '').trim();
                 const buyerType = BUYER_LABEL[o.customer_type] || o.customer_type || '';
@@ -211,7 +181,11 @@ export async function renderMartOrdersView(container, channel = 'ONLINE', opts =
                     </td>
                     <td style="white-space: nowrap;">${esc(o.delivery_date || '-')}</td>
                     <td class="mc-num"><strong>${Number(o.total_amount || 0).toLocaleString()}원</strong></td>
-                    <td style="text-align: center;"><span class="mc-pill ${sm.pill}">${esc(sm.label)}</span></td>
+                    <td class="mc-stop-prop" style="text-align: center;">
+                      <button type="button" class="mc-pill ${sm.pill} btn-ord-go-delivery" data-id="${esc(o.order_id)}" data-date="${esc(o.delivery_date || '')}" title="클릭 시 5. 포장 · 배송 화면으로 이동" style="border: 1px solid rgba(15,23,42,0.12); cursor: pointer;">
+                        ${esc(sm.label)} →
+                      </button>
+                    </td>
                     <td class="mc-stop-prop" style="text-align: right; white-space: nowrap;">
                       <button type="button" class="mc-row-edit-btn btn-ord-detail" data-id="${esc(o.order_id)}">상세보기</button>
                       <button type="button" class="mc-row-edit-btn btn-print-order" data-id="${esc(o.order_id)}" style="margin-left: 4px;">전표출력</button>
@@ -243,7 +217,7 @@ export async function renderMartOrdersView(container, channel = 'ONLINE', opts =
               <div class="mc-drawer-section">
                 <div class="mc-drawer-section-title">
                   <span>수요처 · 배송 정보</span>
-                  <span class="mc-pill ${(STATUS_META[selectedOrder.status] || {}).pill || 'mc-pill-gray'}">${(STATUS_META[selectedOrder.status] || {}).label || selectedOrder.status}</span>
+                  <span class="mc-pill ${getMartOrderStatusMeta(selectedOrder.status).pill}">${esc(getMartOrderStatusMeta(selectedOrder.status).label)}</span>
                 </div>
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: 12.5px;">
                   <div><span style="color: #64748b;">수요처:</span> <strong>${esc(selectedOrder.buyer_name)}</strong></div>
@@ -491,6 +465,19 @@ export async function renderMartOrdersView(container, channel = 'ONLINE', opts =
       statusFilter = btn.dataset.status;
       currentPage = 1;
       renderMartOrdersView(container, channel);
+    });
+  });
+
+  // 배송 상태 클릭 시 5. 포장 · 배송 화면의 해당 주문으로 즉시 이동
+  container.querySelectorAll('.btn-ord-go-delivery').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.dispatchEvent(new CustomEvent('mart:navigate', {
+        detail: {
+          view: 'boxing',
+          orderId: btn.dataset.id || '',
+          deliveryDate: btn.dataset.date || ''
+        }
+      }));
     });
   });
 

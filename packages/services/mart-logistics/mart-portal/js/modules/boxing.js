@@ -7,6 +7,8 @@ import { martApi } from '../api.js';
 import { formatShortOrderNo } from '../utils/order-format.js';
 import { openMartPrintModal } from './mart-receipt.js';
 import { escapeHtml } from '../utils/html.js';
+import { getMartOrderStatusMeta } from '/core/shared/mart-order-status.js';
+import { getTodayKst } from '/core/shared/date-range.js';
 
 let selectedDate = '';
 let detailOrderId = '';
@@ -17,18 +19,39 @@ const TEMP_STYLE = {
   FROZEN: 'background: #eef2ff; border-color: #c7d2fe; color: #3730a3;'
 };
 
-export async function renderMartBoxingView(container) {
+export async function renderMartBoxingView(container, opts = {}) {
   if (!container) return;
+  if (opts.orderId) detailOrderId = opts.orderId;
+  if (opts.deliveryDate) selectedDate = opts.deliveryDate;
+  const ordParams = selectedDate ? { start_date: selectedDate, end_date: selectedDate } : {};
   const [data, ordRes, profRes] = await Promise.all([
     martApi.getBoxing(selectedDate),
-    martApi.getOrders(),
+    martApi.getOrders(ordParams),
     martApi.getProfile()
   ]);
   const manifest = data.manifest || [];
   const orders = ordRes.orders || [];
   const mart = profRes.mart || {};
-  const detailManifest = detailOrderId ? manifest.find(m => m.order_id === detailOrderId) : null;
   const detailOrder = detailOrderId ? orders.find(o => o.order_id === detailOrderId) : null;
+  const detailManifest = detailOrderId
+    ? (manifest.find(m => m.order_id === detailOrderId) || (detailOrder ? {
+        order_id: detailOrder.order_id,
+        buyer_name: detailOrder.buyer_name,
+        status: detailOrder.status,
+        box_count: 1,
+        boxes: [{
+          box_id: 'DONE',
+          box_label: '주문 품목 내역',
+          storage_temp: 'AMBIENT',
+          items: (detailOrder.items || []).map(it => ({
+            name: it.name,
+            qty: it.actual_qty !== undefined ? it.actual_qty : it.qty,
+            uom: it.uom || '개'
+          }))
+        }]
+      } : null))
+    : null;
+  const detailStatusMeta = detailManifest ? getMartOrderStatusMeta(detailManifest.status) : null;
 
   container.innerHTML = `
     <div style="display: flex; flex-direction: column; gap: 16px;">
@@ -38,8 +61,9 @@ export async function renderMartBoxingView(container) {
           <span class="mc-count-pill">출고 대상 ${manifest.length}건</span>
         </div>
         <div class="mc-header-actions">
-          <input type="date" id="box-date-filter" class="mc-select" value="${escapeHtml(selectedDate)}" />
-          <button type="button" class="mc-btn-secondary" id="btn-box-clear-date">전체 날짜</button>
+          <button type="button" class="${selectedDate === getTodayKst() ? 'mc-btn-primary' : 'mc-btn-secondary'}" id="btn-box-today" style="height: 34px; padding: 0 11px; font-size: 12px;">오늘</button>
+          <input type="date" id="box-date-filter" class="mc-select" value="${escapeHtml(selectedDate)}" title="배송일 필터" />
+          <button type="button" class="mc-btn-secondary" id="btn-box-clear-date">초기화</button>
         </div>
       </div>
 
@@ -47,20 +71,22 @@ export async function renderMartBoxingView(container) {
         <div class="mc-surface" style="padding: 48px 16px; text-align: center; color: #64748b;">
           포장 또는 출고 대기 중인 주문이 없습니다.
         </div>
-      ` : manifest.map(m => `
+      ` : manifest.map(m => {
+        const sm = getMartOrderStatusMeta(m.status);
+        return `
         <div class="mc-surface" style="padding: 18px;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 10px;">
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
               <span class="mc-prod-code" style="color: #334155;" title="${escapeHtml(m.order_id)}">${escapeHtml(formatShortOrderNo(m.order_id))}</span>
               <strong style="font-size: 14.5px; color: #0f172a;">${escapeHtml(m.buyer_name)}</strong>
               <span class="mc-pill mc-pill-blue">총 ${m.box_count}박스 분리</span>
-              <span class="mc-pill mc-pill-green">${escapeHtml(m.status)}</span>
+              <span class="mc-pill ${sm.pill}">${escapeHtml(sm.label)}</span>
             </div>
             <div style="display: flex; gap: 6px; align-items: center;">
               <button type="button" class="mc-row-edit-btn btn-box-detail" data-order-id="${escapeHtml(m.order_id)}">상세보기</button>
-              ${m.status !== 'PACKED' && m.status !== 'DISPATCHED' ? `<button type="button" class="mc-btn-secondary btn-box-status" data-order-id="${escapeHtml(m.order_id)}" data-status="PACKED" style="height: 32px; font-size: 12px;">박싱 완료</button>` : ''}
+              ${m.status !== 'PACKED' && m.status !== 'DISPATCHED' ? `<button type="button" class="mc-btn-secondary btn-box-status" data-order-id="${escapeHtml(m.order_id)}" data-status="PACKED" style="height: 32px; font-size: 12px;">포장 완료</button>` : ''}
               ${m.status !== 'DISPATCHED' ? `<button type="button" class="mc-btn-primary btn-box-status" data-order-id="${escapeHtml(m.order_id)}" data-status="DISPATCHED" style="height: 32px; font-size: 12px;">배송 출발</button>` : ''}
-              <button type="button" class="mc-btn-secondary btn-box-status" data-order-id="${escapeHtml(m.order_id)}" data-status="DELIVERED" style="height: 32px; font-size: 12px;">납품 완료</button>
+              <button type="button" class="mc-btn-secondary btn-box-status" data-order-id="${escapeHtml(m.order_id)}" data-status="DELIVERED" style="height: 32px; font-size: 12px;">배송 완료</button>
             </div>
           </div>
 
@@ -78,7 +104,8 @@ export async function renderMartBoxingView(container) {
             `).join('')}
           </div>
         </div>
-      `).join('')}
+      `;
+      }).join('')}
 
       ${detailManifest ? `
         <div class="mc-drawer-backdrop" id="mc-box-backdrop">
@@ -94,7 +121,7 @@ export async function renderMartBoxingView(container) {
               <div class="mc-drawer-section">
                 <div class="mc-drawer-section-title">
                   <span>수요처 · 출고 정보</span>
-                  <span class="mc-pill mc-pill-green">${escapeHtml(detailManifest.status)}</span>
+                  <span class="mc-pill ${detailStatusMeta.pill}">${escapeHtml(detailStatusMeta.label)}</span>
                 </div>
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: 12.5px;">
                   <div><span style="color: #64748b;">수요처:</span> <strong>${escapeHtml(detailManifest.buyer_name)}</strong></div>
@@ -131,6 +158,10 @@ export async function renderMartBoxingView(container) {
     </div>
   `;
 
+  container.querySelector('#btn-box-today')?.addEventListener('click', () => {
+    selectedDate = getTodayKst();
+    renderMartBoxingView(container);
+  });
   container.querySelector('#box-date-filter')?.addEventListener('change', (e) => {
     selectedDate = e.target.value;
     renderMartBoxingView(container);

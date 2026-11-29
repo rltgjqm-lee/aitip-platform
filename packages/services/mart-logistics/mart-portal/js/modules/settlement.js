@@ -9,38 +9,12 @@ import { formatShortOrderNo } from '../utils/order-format.js';
 import { openMartPrintModal } from './mart-receipt.js';
 import { paginateArray, renderMartPaginationHtml, bindMartPaginationEvents } from '../utils/pagination.js';
 import { escapeHtml, bindStopPropagation, showToast } from '../utils/html.js';
-
-function getTodayKst() {
-  const now = new Date();
-  const kst = new Date(now.getTime() + (9 * 60 + now.getTimezoneOffset()) * 60000);
-  const y = kst.getFullYear();
-  const m = String(kst.getMonth() + 1).padStart(2, '0');
-  const d = String(kst.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function getMonthBounds(ym) {
-  const [yStr, mStr] = String(ym || getTodayKst().slice(0, 7)).split('-');
-  const y = Number(yStr) || 2026;
-  const m = Number(mStr) || 1;
-  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  return {
-    start: `${yStr}-${mStr}-01`,
-    end: `${yStr}-${mStr}-${String(lastDay).padStart(2, '0')}`
-  };
-}
-
-function getCurrentMonthKst() {
-  return getTodayKst().slice(0, 7);
-}
-
-function validateMax3Months(s, e) {
-  if (!s || !e) return '시작일과 종료일을 모두 선택해 주세요.';
-  if (s > e) return '시작일이 종료일보다 늦을 수 없습니다.';
-  const diffDays = Math.round((Date.parse(`${e}T00:00:00Z`) - Date.parse(`${s}T00:00:00Z`)) / 86400000);
-  if (diffDays > 92) return '조회 기간은 최대 3개월(92일)까지만 가능합니다.';
-  return '';
-}
+import {
+  getTodayKst,
+  getCurrentMonthKst,
+  getMonthBounds,
+  validateMax3Months
+} from '/core/shared/date-range.js';
 
 const PAY_METHOD_META = {
   CARD: { label: '카드 · 간편결제', pill: 'mc-pill-blue' },

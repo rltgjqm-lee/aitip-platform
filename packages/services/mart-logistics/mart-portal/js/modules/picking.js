@@ -7,6 +7,8 @@ import { martApi } from '../api.js';
 import { formatShortOrderNo } from '../utils/order-format.js';
 import { openMartPrintModal } from './mart-receipt.js';
 import { escapeHtml } from '../utils/html.js';
+import { getMartOrderStatusMeta } from '/core/shared/mart-order-status.js';
+import { getTodayKst } from '/core/shared/date-range.js';
 
 let selectedDate = '';
 let showAggregate = false;
@@ -38,8 +40,9 @@ export async function renderMartPickingView(container) {
           <span class="mc-count-pill">대기 ${orders.length}건</span>
         </div>
         <div class="mc-header-actions">
-          <input type="date" id="pick-date-filter" class="mc-select" value="${escapeHtml(selectedDate)}" />
-          <button type="button" class="mc-btn-secondary" id="btn-pick-clear-date">전체 날짜</button>
+          <button type="button" class="${selectedDate === getTodayKst() ? 'mc-btn-primary' : 'mc-btn-secondary'}" id="btn-pick-today" style="height: 34px; padding: 0 11px; font-size: 12px;">오늘</button>
+          <input type="date" id="pick-date-filter" class="mc-select" value="${escapeHtml(selectedDate)}" title="배송일 필터" />
+          <button type="button" class="mc-btn-secondary" id="btn-pick-clear-date">초기화</button>
           <button type="button" class="mc-btn-secondary" id="btn-toggle-pick-agg">${showAggregate ? '품목 합계 닫기' : `금일 품목 합계 (${summaryItems.length}종)`}</button>
         </div>
       </div>
@@ -80,14 +83,16 @@ export async function renderMartPickingView(container) {
         <div class="mc-surface" style="padding: 48px 16px; text-align: center; color: #64748b;">
           피킹 대기 중인 주문이 없습니다.
         </div>
-      ` : orders.map(ord => `
+      ` : orders.map(ord => {
+        const sm = getMartOrderStatusMeta(ord.status);
+        return `
         <div class="mc-surface">
           <div style="padding: 14px 18px; border-bottom: 1px solid #f1f5f9; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
               <span class="mc-prod-code" style="color: #334155;" title="${escapeHtml(ord.order_id)}">${escapeHtml(formatShortOrderNo(ord.order_id))}</span>
               <strong style="font-size: 14.5px; color: #0f172a;">${escapeHtml(ord.buyer_name)}</strong>
               <span class="mc-pill mc-pill-gray">배송일 ${escapeHtml(ord.delivery_date)}</span>
-              <span class="mc-pill ${ord.status === 'PICKING' ? 'mc-pill-blue' : 'mc-pill-amber'}">${escapeHtml(ord.status)}</span>
+              <span class="mc-pill ${sm.pill}">${escapeHtml(sm.label)}</span>
             </div>
             <div style="display: flex; gap: 8px; align-items: center;">
               <span style="font-weight: 800; font-size: 14px; font-variant-numeric: tabular-nums;">확정 합계 ${Number(ord.total_amount || 0).toLocaleString()}원</span>
@@ -140,7 +145,8 @@ export async function renderMartPickingView(container) {
             </table>
           </div>
         </div>
-      `).join('')}
+      `;
+      }).join('')}
 
       <div class="mc-surface">
         <div style="padding: 14px 18px; border-bottom: 1px solid #f1f5f9; font-size: 14px; font-weight: 800; color: #0f172a;">
@@ -234,6 +240,10 @@ export async function renderMartPickingView(container) {
     </div>
   `;
 
+  container.querySelector('#btn-pick-today')?.addEventListener('click', () => {
+    selectedDate = getTodayKst();
+    renderMartPickingView(container);
+  });
   container.querySelector('#pick-date-filter')?.addEventListener('change', (e) => {
     selectedDate = e.target.value;
     renderMartPickingView(container);

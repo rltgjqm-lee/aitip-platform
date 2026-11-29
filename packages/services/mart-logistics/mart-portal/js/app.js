@@ -23,6 +23,27 @@ import { initMartAuthGate } from './modules/auth-gate.js';
 
 let currentView = 'catalog';
 
+function navigateToMartView(view, opts = {}) {
+  currentView = view || 'catalog';
+  document.querySelectorAll('.sidebar-nav .nav-item').forEach(x => {
+    const matched = x.getAttribute('data-view') === currentView;
+    x.classList.toggle('active', matched);
+    if (matched) {
+      const grp = x.closest('.nav-group');
+      if (grp) grp.classList.remove('collapsed');
+      const crumb = document.getElementById('current-crumb');
+      if (crumb) crumb.textContent = x.textContent.trim();
+    }
+  });
+  renderCurrentView(opts);
+}
+
+document.addEventListener('mart:navigate', (e) => {
+  const detail = e?.detail || {};
+  if (!detail.view) return;
+  navigateToMartView(detail.view, detail);
+});
+
 document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('.nav-group-header').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -36,12 +57,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('.sidebar-nav .nav-item[data-view]').forEach(item => {
     item.addEventListener('click', (e) => {
       e.preventDefault();
-      currentView = item.getAttribute('data-view') || 'catalog';
-      document.querySelectorAll('.sidebar-nav .nav-item').forEach(x => x.classList.remove('active'));
-      item.classList.add('active');
-      const crumb = document.getElementById('current-crumb');
-      if (crumb) crumb.textContent = item.textContent.trim();
-      renderCurrentView();
+      navigateToMartView(item.getAttribute('data-view') || 'catalog');
     });
   });
 
@@ -106,7 +122,7 @@ function connectMartPortalRealtime() {
   } catch (_) {}
 }
 
-async function renderCurrentView() {
+async function renderCurrentView(opts = {}) {
   const container = document.getElementById('mart-main-container');
   if (!container) return;
 
@@ -123,13 +139,13 @@ async function renderCurrentView() {
   } else if (currentView === 'flyer') {
     await renderMartFlyerView(container);
   } else if (currentView === 'orders' || currentView === 'orders-online') {
-    await renderMartOrdersView(container, 'ONLINE');
+    await renderMartOrdersView(container, 'ONLINE', opts);
   } else if (currentView === 'orders-offline') {
-    await renderMartOrdersView(container, 'OFFLINE');
+    await renderMartOrdersView(container, 'OFFLINE', opts);
   } else if (currentView === 'picking') {
     await renderMartPickingView(container);
   } else if (currentView === 'boxing') {
-    await renderMartBoxingView(container);
+    await renderMartBoxingView(container, opts);
   } else if (currentView === 'settle') {
     await renderMartSettlementView(container);
   } else if (currentView === 'pwa-control') {
