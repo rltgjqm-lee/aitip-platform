@@ -8,7 +8,28 @@ import { openMartPrintModal } from './mart-receipt.js';
 import { downloadExcelCsv, readCsvOrTextFile, parseDelimitedRows } from '../utils/excel-csv.js';
 import { formatShortOrderNo } from '../utils/order-format.js';
 import { paginateArray, renderMartPaginationHtml, bindMartPaginationEvents } from '../utils/pagination.js';
-import { esc, bindStopPropagation } from '../utils/html.js';
+import { esc, bindStopPropagation, showToast } from '../utils/html.js';
+
+function getTodayKst() {
+  const now = new Date();
+  const kst = new Date(now.getTime() + (9 * 60 + now.getTimezoneOffset()) * 60000);
+  const y = kst.getFullYear();
+  const m = String(kst.getMonth() + 1).padStart(2, '0');
+  const d = String(kst.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getMonthStartKst() {
+  return `${getTodayKst().slice(0, 7)}-01`;
+}
+
+function validateMax3Months(s, e) {
+  if (!s || !e) return '시작일과 종료일을 모두 선택해 주세요.';
+  if (s > e) return '시작일이 종료일보다 늦을 수 없습니다.';
+  const diffDays = Math.round((Date.parse(`${e}T00:00:00Z`) - Date.parse(`${s}T00:00:00Z`)) / 86400000);
+  if (diffDays > 92) return '조회 기간은 최대 3개월(92일)까지만 가능합니다.';
+  return '';
+}
 
 const BUYER_LABEL = {
   INDIVIDUAL: '일반 소비자',
@@ -33,7 +54,9 @@ const STATUS_META = {
 };
 
 let searchQuery = '';
-let dateFilter = '';
+let dateMode = 'MONTH'; // 'TODAY' | 'MONTH' | 'RANGE'
+let startDate = getMonthStartKst();
+let endDate = getTodayKst();
 let statusFilter = 'ALL'; // 'ALL' | 'REQUESTED' | 'PICKING' | 'PACKED' | 'DELIVERED'
 let currentPage = 1;
 let pageSize = 10;
@@ -44,7 +67,7 @@ let draftItems = [];
 export async function renderMartOrdersView(container, channel = 'ONLINE', opts = {}) {
   if (!container) return;
   const [ordRes, catRes, profRes] = await Promise.all([
-    martApi.getOrders(),
+    martApi.getOrders({ start_date: startDate, end_date: endDate }),
     martApi.getCatalog(),
     martApi.getProfile()
   ]);
@@ -66,7 +89,9 @@ export async function renderMartOrdersView(container, channel = 'ONLINE', opts =
   const q = searchQuery.trim().toLowerCase();
   const filtered = channelOrders.filter(o => {
     if (statusFilter !== 'ALL' && o.status !== statusFilter) return false;
-    if (dateFilter && String(o.delivery_date || '') !== dateFilter) return false;
+    const dd = String(o.delivery_date || '');
+    if (startDate && dd && dd < startDate) return false;
+    if (endDate && dd && dd > endDate) return false;
     if (q) {
       const hay = `${o.order_id} ${formatShortOrderNo(o.order_id)} ${o.buyer_name} ${(o.items || []).map(i => i.name).join(' ')}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -113,14 +138,19 @@ export async function renderMartOrdersView(container, channel = 'ONLINE', opts =
 
       <!-- 주문 목록 카드 -->
       <div class="mc-surface">
-        <div class="mc-filter-bar">
-          <div class="mc-filter-controls">
-            <input id="ord-search-q" class="mc-search" type="text" value="${esc(searchQuery)}" placeholder="주문번호 · 수요처 · 품목 검색" />
-            <input id="ord-date-filter" class="erp-input" type="date" value="${esc(dateFilter)}" style="width: 150px;" title="배송 예정일 필터" />
-            ${(searchQuery || dateFilter || statusFilter !== 'ALL') ? `<button type="button" id="btn-ord-reset-filter" class="mc-btn-secondary">초기화</button>` : ''}
+        <div class="mc-filter-bar" style="flex-wrap: wrap; gap: 8px;">
+          <div class="mc-filter-controls" style="flex-wrap: wrap; gap: 6px; align-items: center;">
+            <button type="button" class="${dateMode === 'TODAY' ? 'mc-btn-primary' : 'mc-btn-secondary'} btn-ord-date-mode" data-mode="TODAY" style="height: 34px; padding: 0 11px; font-size: 12px;">오늘</button>
+            <button type="button" class="${dateMode === 'MONTH' ? 'mc-btn-primary' : 'mc-btn-secondary'} btn-ord-date-mode" data-mode="MONTH" style="height: 34px; padding: 0 11px; font-size: 12px;">이번 달</button>
+            <input id="ord-start-date" class="erp-input" type="date" value="${esc(startDate)}" style="width: 140px; height: 34px;" title="조회 시작일 (최대 3개월)" />
+            <span style="color: #64748b; font-size: 12px;">~</span>
+            <input id="ord-end-date" class="erp-input" type="date" value="${esc(endDate)}" style="width: 140px; height: 34px;" title="조회 종료일 (최대 3개월)" />
+            <input id="ord-search-q" class="mc-search" type="text" value="${esc(searchQuery)}" placeholder="수요처 · 품목 · 주문번호" style="width: 190px;" />
+            <button type="button" id="btn-ord-search-apply" class="mc-btn-primary" style="height: 34px; padding: 0 12px; font-size: 12px;">조회</button>
+            <button type="button" id="btn-ord-reset-filter" class="mc-btn-secondary" style="height: 34px; padding: 0 11px; font-size: 12px;">초기화</button>
           </div>
           <div style="font-size: 12px; color: #64748b;">
-            조회 ${filtered.length}건 · [상세보기] 또는 행 클릭 시 결품·수량 정정 및 상세 처리
+            조회 ${filtered.length}건 (최대 3개월) · 행 클릭 시 상세 처리
           </div>
         </div>
 
@@ -445,20 +475,54 @@ export async function renderMartOrdersView(container, channel = 'ONLINE', opts =
     });
   });
 
-  // 검색 및 날짜 필터
+  // 검색 및 기간 필터 (오늘 · 이번 달 · 기간 최대 3개월)
+  container.querySelectorAll('.btn-ord-date-mode').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const m = btn.dataset.mode;
+      const t = getTodayKst();
+      if (m === 'TODAY') {
+        dateMode = 'TODAY';
+        startDate = t;
+        endDate = t;
+      } else {
+        dateMode = 'MONTH';
+        startDate = getMonthStartKst();
+        endDate = t;
+      }
+      currentPage = 1;
+      renderMartOrdersView(container, channel);
+    });
+  });
+  const applyOrdRange = () => {
+    const s = container.querySelector('#ord-start-date')?.value || '';
+    const e = container.querySelector('#ord-end-date')?.value || '';
+    const err = validateMax3Months(s, e);
+    if (err) {
+      showToast(err, 'warn');
+      return;
+    }
+    startDate = s;
+    endDate = e;
+    const t = getTodayKst();
+    dateMode = (s === t && e === t) ? 'TODAY' : (s === getMonthStartKst() && e === t) ? 'MONTH' : 'RANGE';
+    searchQuery = container.querySelector('#ord-search-q')?.value || '';
+    currentPage = 1;
+    renderMartOrdersView(container, channel);
+  };
+  container.querySelector('#btn-ord-search-apply')?.addEventListener('click', applyOrdRange);
+  container.querySelector('#ord-search-q')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); applyOrdRange(); }
+  });
   container.querySelector('#ord-search-q')?.addEventListener('input', (e) => {
     searchQuery = e.target.value;
     currentPage = 1;
     renderMartOrdersView(container, channel, { focusId: 'ord-search-q', cursorPos: e.target.selectionStart });
   });
-  container.querySelector('#ord-date-filter')?.addEventListener('change', (e) => {
-    dateFilter = e.target.value;
-    currentPage = 1;
-    renderMartOrdersView(container, channel);
-  });
   container.querySelector('#btn-ord-reset-filter')?.addEventListener('click', () => {
     searchQuery = '';
-    dateFilter = '';
+    dateMode = 'MONTH';
+    startDate = getMonthStartKst();
+    endDate = getTodayKst();
     statusFilter = 'ALL';
     currentPage = 1;
     renderMartOrdersView(container, channel);

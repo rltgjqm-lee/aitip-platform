@@ -225,13 +225,42 @@ export async function handleMartCommerceRoutes({
     return jsonRes({ success: true, promo_types: martData.promo_types || [] });
   }
 
+  const resolveDateRange = (url) => {
+    const s = String(url.searchParams.get('start_date') || '').trim();
+    const e = String(url.searchParams.get('end_date') || '').trim();
+    if (!s && !e) return { hasRange: false, start_date: '', end_date: '', error: '' };
+    const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+    if (!dateRe.test(s) || !dateRe.test(e)) {
+      return { hasRange: true, start_date: s, end_date: e, error: '시작일과 종료일을 YYYY-MM-DD 형식으로 모두 입력해 주세요.' };
+    }
+    if (s > e) {
+      return { hasRange: true, start_date: s, end_date: e, error: '시작일이 종료일보다 늦을 수 없습니다.' };
+    }
+    const diffDays = Math.round((Date.parse(`${e}T00:00:00Z`) - Date.parse(`${s}T00:00:00Z`)) / 86400000);
+    if (diffDays > 92) {
+      return { hasRange: true, start_date: s, end_date: e, error: '조회 기간은 최대 3개월(92일)까지만 가능합니다.' };
+    }
+    return { hasRange: true, start_date: s, end_date: e, error: '' };
+  };
+
   if (subPath === 'orders') {
     if (method === 'GET') {
+      const url = new URL(request.url);
+      const range = resolveDateRange(url);
+      if (range.error) return jsonRes({ success: false, error: range.error }, 400);
       if (d1) {
-        const rows = await d1.getOrders();
-        return jsonRes({ success: true, orders: rows.length ? rows.map(r => ({ ...r, order_id: r.id, status: r.order_status })) : (martData.orders || []) });
+        const rows = await d1.getOrders({ start_date: range.start_date, end_date: range.end_date });
+        if (range.hasRange) {
+          return jsonRes({ success: true, start_date: range.start_date, end_date: range.end_date, orders: rows });
+        }
+        return jsonRes({ success: true, orders: rows.length ? rows : (martData.orders || []) });
       }
-      return jsonRes({ success: true, orders: martData.orders || [] });
+      const fallback = (martData.orders || []).filter(o => {
+        if (!range.hasRange) return true;
+        const dd = String(o.delivery_date || '');
+        return dd >= range.start_date && dd <= range.end_date;
+      });
+      return jsonRes({ success: true, orders: fallback });
     }
     if (d1) {
       const created = await d1.createOrder(body);
@@ -266,14 +295,21 @@ export async function handleMartCommerceRoutes({
   if (subPath === 'picking' || subPath === 'boxing' || subPath === 'settlements') {
     const url = new URL(request.url);
     const reqDate = url.searchParams.get('delivery_date') || url.searchParams.get('date') || '';
-    const d1Orders = d1 ? await d1.getOrders() : [];
-    const allOrders = d1Orders.length ? d1Orders : (martData.orders || []);
+    const range = subPath === 'settlements' ? resolveDateRange(url) : { hasRange: false, start_date: '', end_date: '', error: '' };
+    if (range.error) return jsonRes({ success: false, error: range.error }, 400);
+    const d1Orders = d1 ? await d1.getOrders({ start_date: range.start_date, end_date: range.end_date }) : [];
+    const allOrders = range.hasRange
+      ? (d1 ? d1Orders : (martData.orders || []).filter(o => {
+          const dd = String(o.delivery_date || '');
+          return dd >= range.start_date && dd <= range.end_date;
+        }))
+      : (d1Orders.length ? d1Orders : (martData.orders || []));
     const cat = d1 ? await d1.getCatalog() : { products: martData.products || [], mart: martData.mart || {} };
     const products = cat.products?.length ? cat.products : (martData.products || []);
     if (subPath === 'picking') return jsonRes({ success: true, ...buildPickingSummary(allOrders, products, reqDate) });
     if (subPath === 'boxing') return jsonRes({ success: true, ...buildBoxingManifest(allOrders, products, reqDate) });
     const martInfo = { ...(martData.mart || {}), ...(cat.mart || {}) };
-    return jsonRes({ success: true, ...buildSettlementSummary(allOrders, products, martInfo) });
+    return jsonRes({ success: true, start_date: range.start_date, end_date: range.end_date, ...buildSettlementSummary(allOrders, products, martInfo) });
   }
 
   if (subPath === 'pwa/config') {

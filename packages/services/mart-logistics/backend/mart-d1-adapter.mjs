@@ -226,11 +226,21 @@ export class MartD1Adapter {
     return { ...t, id: typeId };
   }
 
-  async getOrders() {
-    const [ordRes, itemRes] = await this.db.batch([
-      this.db.prepare('SELECT * FROM orders WHERE mart_id = ? ORDER BY created_at DESC LIMIT 200').bind(this.martId),
-      this.db.prepare('SELECT oi.* FROM order_items oi INNER JOIN orders o ON oi.order_id = o.id WHERE o.mart_id = ?').bind(this.martId)
-    ]);
+  async getOrders({ start_date = '', end_date = '' } = {}) {
+    const sDate = /^\d{4}-\d{2}-\d{2}$/.test(String(start_date || '')) ? String(start_date) : '';
+    const eDate = /^\d{4}-\d{2}-\d{2}$/.test(String(end_date || '')) ? String(end_date) : '';
+    const hasRange = Boolean(sDate && eDate);
+    const ordStmt = hasRange
+      ? this.db.prepare(
+          'SELECT * FROM orders WHERE mart_id = ? AND delivery_date >= ? AND delivery_date <= ? ORDER BY delivery_date DESC, created_at DESC LIMIT 500'
+        ).bind(this.martId, sDate, eDate)
+      : this.db.prepare('SELECT * FROM orders WHERE mart_id = ? ORDER BY created_at DESC LIMIT 200').bind(this.martId);
+    const itemStmt = hasRange
+      ? this.db.prepare(
+          'SELECT oi.* FROM order_items oi INNER JOIN orders o ON oi.order_id = o.id WHERE o.mart_id = ? AND o.delivery_date >= ? AND o.delivery_date <= ?'
+        ).bind(this.martId, sDate, eDate)
+      : this.db.prepare('SELECT oi.* FROM order_items oi INNER JOIN orders o ON oi.order_id = o.id WHERE o.mart_id = ?').bind(this.martId);
+    const [ordRes, itemRes] = await this.db.batch([ordStmt, itemStmt]);
     const itemsByOrder = new Map();
     for (const it of (itemRes?.results || [])) {
       const list = itemsByOrder.get(it.order_id) || [];

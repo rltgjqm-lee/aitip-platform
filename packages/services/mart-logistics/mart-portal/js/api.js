@@ -105,8 +105,12 @@ export const martApi = {
   deletePromoType(code) {
     return request('/promo-types', { method: 'DELETE', body: JSON.stringify({ code }) });
   },
-  getOrders() {
-    return request('/orders');
+  getOrders(params = {}) {
+    const qs = new URLSearchParams();
+    if (params.start_date) qs.set('start_date', params.start_date);
+    if (params.end_date) qs.set('end_date', params.end_date);
+    const q = qs.toString();
+    return request(`/orders${q ? `?${q}` : ''}`);
   },
   createOrder(payload) {
     return request('/orders', { method: 'POST', body: JSON.stringify(payload) });
@@ -125,8 +129,12 @@ export const martApi = {
     const qs = delivery_date ? `?delivery_date=${encodeURIComponent(delivery_date)}` : '';
     return request(`/boxing${qs}`);
   },
-  getSettlements() {
-    return request('/settlements');
+  getSettlements(params = {}) {
+    const qs = new URLSearchParams();
+    if (params.start_date) qs.set('start_date', params.start_date);
+    if (params.end_date) qs.set('end_date', params.end_date);
+    const q = qs.toString();
+    return request(`/settlements${q ? `?${q}` : ''}`);
   },
   getPwaConfig() {
     return request('/pwa/config');

@@ -8,7 +8,28 @@ import { martApi } from '../api.js';
 import { formatShortOrderNo } from '../utils/order-format.js';
 import { openMartPrintModal } from './mart-receipt.js';
 import { paginateArray, renderMartPaginationHtml, bindMartPaginationEvents } from '../utils/pagination.js';
-import { escapeHtml, bindStopPropagation } from '../utils/html.js';
+import { escapeHtml, bindStopPropagation, showToast } from '../utils/html.js';
+
+function getTodayKst() {
+  const now = new Date();
+  const kst = new Date(now.getTime() + (9 * 60 + now.getTimezoneOffset()) * 60000);
+  const y = kst.getFullYear();
+  const m = String(kst.getMonth() + 1).padStart(2, '0');
+  const d = String(kst.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getMonthStartKst() {
+  return `${getTodayKst().slice(0, 7)}-01`;
+}
+
+function validateMax3Months(s, e) {
+  if (!s || !e) return '시작일과 종료일을 모두 선택해 주세요.';
+  if (s > e) return '시작일이 종료일보다 늦을 수 없습니다.';
+  const diffDays = Math.round((Date.parse(`${e}T00:00:00Z`) - Date.parse(`${s}T00:00:00Z`)) / 86400000);
+  if (diffDays > 92) return '조회 기간은 최대 3개월(92일)까지만 가능합니다.';
+  return '';
+}
 
 const PAY_METHOD_META = {
   CARD: { label: '카드 · 간편결제', pill: 'mc-pill-blue' },
@@ -43,24 +64,39 @@ function getPayMeta(row) {
 
 export async function renderMartSettlementView(container) {
   if (!container) return;
-  const [data, ordRes, profRes] = await Promise.all([
-    martApi.getSettlements(),
-    martApi.getOrders(),
-    martApi.getProfile()
-  ]);
-  const t = data.totals || {};
-  const allRows = data.rows || [];
-  const orders = ordRes.orders || [];
-  const mart = profRes.mart || data.mart || {};
-  const totalDeduction = Number(t.total_deduction ?? (Number(t.pg_fee_total || 0) + Number(t.saas_fee_total || 0)));
 
   let segmentTab = 'ALL'; // 'ALL' | 'B2C' | 'B2B'
   let filterPayMethod = 'ALL';
   let keyword = '';
-  let filterDate = '';
+  let dateMode = 'MONTH'; // 'TODAY' | 'MONTH' | 'RANGE'
+  let startDate = getMonthStartKst();
+  let endDate = getTodayKst();
   let currentPage = 1;
   let pageSize = 10;
   let detailOrderId = '';
+
+  let data = {};
+  let t = {};
+  let allRows = [];
+  let orders = [];
+  let mart = {};
+  let totalDeduction = 0;
+
+  async function loadRange() {
+    const [stlRes, ordRes, profRes] = await Promise.all([
+      martApi.getSettlements({ start_date: startDate, end_date: endDate }),
+      martApi.getOrders({ start_date: startDate, end_date: endDate }),
+      martApi.getProfile()
+    ]);
+    data = stlRes || {};
+    t = data.totals || {};
+    allRows = data.rows || [];
+    orders = ordRes.orders || [];
+    mart = profRes.mart || data.mart || {};
+    totalDeduction = Number(t.total_deduction ?? (Number(t.pg_fee_total || 0) + Number(t.saas_fee_total || 0)));
+  }
+
+  await loadRange();
 
   function render() {
     const b2cCount = allRows.filter(r => getCustomerMeta(r).group === 'B2C').length;
@@ -69,7 +105,9 @@ export async function renderMartSettlementView(container) {
     const rows = allRows.filter(r => {
       if (segmentTab !== 'ALL' && getCustomerMeta(r).group !== segmentTab) return false;
       if (filterPayMethod !== 'ALL' && (r.payment_method || 'FACILITY_POSTPAY') !== filterPayMethod) return false;
-      if (filterDate && String(r.delivery_date || '') !== filterDate) return false;
+      const dd = String(r.delivery_date || '');
+      if (startDate && dd && dd < startDate) return false;
+      if (endDate && dd && dd > endDate) return false;
       if (!q) return true;
       const shortNo = formatShortOrderNo(r.order_id).toLowerCase();
       return [
@@ -83,7 +121,7 @@ export async function renderMartSettlementView(container) {
       ].some(v => v.includes(q));
     });
 
-    const isFiltered = segmentTab !== 'ALL' || filterPayMethod !== 'ALL' || Boolean(keyword || filterDate);
+    const isFiltered = segmentTab !== 'ALL' || filterPayMethod !== 'ALL' || Boolean(keyword);
     const filteredExempt = rows.reduce((sum, r) => sum + Number(r.exempt_amount || 0), 0);
     const filteredTaxable = rows.reduce((sum, r) => sum + Number(r.taxable_amount || 0), 0);
     const filteredSales = filteredExempt + filteredTaxable;
@@ -150,18 +188,23 @@ export async function renderMartSettlementView(container) {
               <strong style="font-size: 14px; color: #0f172a;">주문별 결제 · 정산 내역 (${rows.length}건)</strong>
               <span class="mc-pill mc-pill-gray">정정 ${t.adjustment_count || 0}건 반영</span>
             </div>
-            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-              <select id="stl-pay-method" class="erp-input" style="width: 155px;">
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <button type="button" class="${dateMode === 'TODAY' ? 'mc-btn-primary' : 'mc-btn-secondary'} btn-stl-date-mode" data-mode="TODAY" style="height: 34px; padding: 0 11px; font-size: 12px;">오늘</button>
+              <button type="button" class="${dateMode === 'MONTH' ? 'mc-btn-primary' : 'mc-btn-secondary'} btn-stl-date-mode" data-mode="MONTH" style="height: 34px; padding: 0 11px; font-size: 12px;">이번 달</button>
+              <input id="stl-start-date" class="erp-input" type="date" style="width: 140px; height: 34px;" value="${escapeHtml(startDate)}" title="조회 시작일 (최대 3개월)" />
+              <span style="color: #64748b; font-size: 12px;">~</span>
+              <input id="stl-end-date" class="erp-input" type="date" style="width: 140px; height: 34px;" value="${escapeHtml(endDate)}" title="조회 종료일 (최대 3개월)" />
+              <select id="stl-pay-method" class="erp-input" style="width: 145px; height: 34px;">
                 <option value="ALL" ${filterPayMethod === 'ALL' ? 'selected' : ''}>전체 결제수단</option>
                 <option value="CARD" ${filterPayMethod === 'CARD' ? 'selected' : ''}>카드 · 간편결제</option>
                 <option value="FACILITY_POSTPAY" ${filterPayMethod === 'FACILITY_POSTPAY' ? 'selected' : ''}>기관 월말 후불</option>
                 <option value="MUNICIPAL_VOUCHER" ${filterPayMethod === 'MUNICIPAL_VOUCHER' ? 'selected' : ''}>지자체 바우처</option>
                 <option value="CASH" ${filterPayMethod === 'CASH' ? 'selected' : ''}>현금</option>
               </select>
-              <input id="stl-search" class="erp-input" type="search" style="width: 240px;"
-                placeholder="주문번호(261118-0001), 수요처, 결제수단" value="${escapeHtml(keyword)}" />
-              <input id="stl-date" class="erp-input" type="date" style="width: 150px;" value="${escapeHtml(filterDate)}" />
-              ${(keyword || filterDate || filterPayMethod !== 'ALL') ? `<button type="button" id="stl-reset" class="mc-btn-secondary">초기화</button>` : ''}
+              <input id="stl-search" class="erp-input" type="search" style="width: 185px; height: 34px;"
+                placeholder="수요처 · 주문번호 · 결제수단" value="${escapeHtml(keyword)}" />
+              <button type="button" id="stl-apply" class="mc-btn-primary" style="height: 34px; padding: 0 12px; font-size: 12px;">조회</button>
+              <button type="button" id="stl-reset" class="mc-btn-secondary" style="height: 34px; padding: 0 11px; font-size: 12px;">초기화</button>
             </div>
           </div>
           ${isFiltered ? `
@@ -297,16 +340,54 @@ export async function renderMartSettlementView(container) {
         if (typeof pos === 'number') next.setSelectionRange(pos, pos);
       }
     });
-    container.querySelector('#stl-date')?.addEventListener('change', (e) => {
-      filterDate = e.target.value;
-      currentPage = 1;
-      render();
+    container.querySelectorAll('.btn-stl-date-mode').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const m = btn.dataset.mode;
+        const today = getTodayKst();
+        if (m === 'TODAY') {
+          dateMode = 'TODAY';
+          startDate = today;
+          endDate = today;
+        } else {
+          dateMode = 'MONTH';
+          startDate = getMonthStartKst();
+          endDate = today;
+        }
+        currentPage = 1;
+        await loadRange();
+        render();
+      });
     });
-    container.querySelector('#stl-reset')?.addEventListener('click', () => {
+    const applyStlRange = async () => {
+      const s = container.querySelector('#stl-start-date')?.value || '';
+      const e = container.querySelector('#stl-end-date')?.value || '';
+      const err = validateMax3Months(s, e);
+      if (err) {
+        showToast(err, 'warn');
+        return;
+      }
+      startDate = s;
+      endDate = e;
+      const today = getTodayKst();
+      dateMode = (s === today && e === today) ? 'TODAY' : (s === getMonthStartKst() && e === today) ? 'MONTH' : 'RANGE';
+      keyword = container.querySelector('#stl-search')?.value || '';
+      currentPage = 1;
+      await loadRange();
+      render();
+    };
+    container.querySelector('#stl-apply')?.addEventListener('click', applyStlRange);
+    searchEl?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); applyStlRange(); }
+    });
+    container.querySelector('#stl-reset')?.addEventListener('click', async () => {
+      segmentTab = 'ALL';
       filterPayMethod = 'ALL';
       keyword = '';
-      filterDate = '';
+      dateMode = 'MONTH';
+      startDate = getMonthStartKst();
+      endDate = getTodayKst();
       currentPage = 1;
+      await loadRange();
       render();
     });
     bindMartPaginationEvents(container, {
