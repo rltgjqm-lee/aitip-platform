@@ -19,8 +19,19 @@ function getTodayKst() {
   return `${y}-${m}-${d}`;
 }
 
-function getMonthStartKst() {
-  return `${getTodayKst().slice(0, 7)}-01`;
+function getMonthBounds(ym) {
+  const [yStr, mStr] = String(ym || getTodayKst().slice(0, 7)).split('-');
+  const y = Number(yStr) || 2026;
+  const m = Number(mStr) || 1;
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return {
+    start: `${yStr}-${mStr}-01`,
+    end: `${yStr}-${mStr}-${String(lastDay).padStart(2, '0')}`
+  };
+}
+
+function getCurrentMonthKst() {
+  return getTodayKst().slice(0, 7);
 }
 
 function validateMax3Months(s, e) {
@@ -55,8 +66,9 @@ const STATUS_META = {
 
 let searchQuery = '';
 let dateMode = 'MONTH'; // 'TODAY' | 'MONTH' | 'RANGE'
-let startDate = getMonthStartKst();
-let endDate = getTodayKst();
+let selectedMonth = getCurrentMonthKst();
+let startDate = getMonthBounds(selectedMonth).start;
+let endDate = getMonthBounds(selectedMonth).end;
 let statusFilter = 'ALL'; // 'ALL' | 'REQUESTED' | 'PICKING' | 'PACKED' | 'DELIVERED'
 let currentPage = 1;
 let pageSize = 10;
@@ -141,16 +153,23 @@ export async function renderMartOrdersView(container, channel = 'ONLINE', opts =
         <div class="mc-filter-bar" style="flex-wrap: wrap; gap: 8px;">
           <div class="mc-filter-controls" style="flex-wrap: wrap; gap: 6px; align-items: center;">
             <button type="button" class="${dateMode === 'TODAY' ? 'mc-btn-primary' : 'mc-btn-secondary'} btn-ord-date-mode" data-mode="TODAY" style="height: 34px; padding: 0 11px; font-size: 12px;">오늘</button>
-            <button type="button" class="${dateMode === 'MONTH' ? 'mc-btn-primary' : 'mc-btn-secondary'} btn-ord-date-mode" data-mode="MONTH" style="height: 34px; padding: 0 11px; font-size: 12px;">이번 달</button>
-            <input id="ord-start-date" class="erp-input" type="date" value="${esc(startDate)}" style="width: 140px; height: 34px;" title="조회 시작일 (최대 3개월)" />
-            <span style="color: #64748b; font-size: 12px;">~</span>
-            <input id="ord-end-date" class="erp-input" type="date" value="${esc(endDate)}" style="width: 140px; height: 34px;" title="조회 종료일 (최대 3개월)" />
+            <button type="button" class="${dateMode === 'MONTH' ? 'mc-btn-primary' : 'mc-btn-secondary'} btn-ord-date-mode" data-mode="MONTH" style="height: 34px; padding: 0 11px; font-size: 12px;">월별</button>
+            <button type="button" class="${dateMode === 'RANGE' ? 'mc-btn-primary' : 'mc-btn-secondary'} btn-ord-date-mode" data-mode="RANGE" style="height: 34px; padding: 0 11px; font-size: 12px;">기간별</button>
+            ${dateMode === 'TODAY' ? `
+              <span class="mc-pill mc-pill-gray" style="height: 30px; display: inline-flex; align-items: center; padding: 0 10px;">${esc(startDate)}</span>
+            ` : dateMode === 'MONTH' ? `
+              <input id="ord-month-picker" class="erp-input" type="month" value="${esc(selectedMonth)}" style="width: 148px; height: 34px;" title="조회 월 선택" />
+            ` : `
+              <input id="ord-start-date" class="erp-input" type="date" value="${esc(startDate)}" style="width: 140px; height: 34px;" title="조회 시작일 (최대 3개월)" />
+              <span style="color: #64748b; font-size: 12px;">~</span>
+              <input id="ord-end-date" class="erp-input" type="date" value="${esc(endDate)}" style="width: 140px; height: 34px;" title="조회 종료일 (최대 3개월)" />
+            `}
             <input id="ord-search-q" class="mc-search" type="text" value="${esc(searchQuery)}" placeholder="수요처 · 품목 · 주문번호" style="width: 190px;" />
             <button type="button" id="btn-ord-search-apply" class="mc-btn-primary" style="height: 34px; padding: 0 12px; font-size: 12px;">조회</button>
             <button type="button" id="btn-ord-reset-filter" class="mc-btn-secondary" style="height: 34px; padding: 0 11px; font-size: 12px;">초기화</button>
           </div>
           <div style="font-size: 12px; color: #64748b;">
-            조회 ${filtered.length}건 (최대 3개월) · 행 클릭 시 상세 처리
+            조회 ${filtered.length}건 (기간 최대 3개월) · 행 클릭 시 상세 처리
           </div>
         </div>
 
@@ -475,7 +494,7 @@ export async function renderMartOrdersView(container, channel = 'ONLINE', opts =
     });
   });
 
-  // 검색 및 기간 필터 (오늘 · 이번 달 · 기간 최대 3개월)
+  // 검색 및 기간 필터 (오늘 · 월별 · 기간별 최대 3개월)
   container.querySelectorAll('.btn-ord-date-mode').forEach(btn => {
     btn.addEventListener('click', () => {
       const m = btn.dataset.mode;
@@ -484,44 +503,53 @@ export async function renderMartOrdersView(container, channel = 'ONLINE', opts =
         dateMode = 'TODAY';
         startDate = t;
         endDate = t;
-      } else {
+      } else if (m === 'MONTH') {
         dateMode = 'MONTH';
-        startDate = getMonthStartKst();
-        endDate = t;
+        selectedMonth = selectedMonth || getCurrentMonthKst();
+        const b = getMonthBounds(selectedMonth);
+        startDate = b.start;
+        endDate = b.end;
+      } else {
+        dateMode = 'RANGE';
       }
       currentPage = 1;
       renderMartOrdersView(container, channel);
     });
   });
+  container.querySelector('#ord-month-picker')?.addEventListener('change', (e) => {
+    const ym = e.target.value;
+    if (!/^\d{4}-\d{2}$/.test(ym)) return;
+    selectedMonth = ym;
+    const b = getMonthBounds(ym);
+    startDate = b.start;
+    endDate = b.end;
+    currentPage = 1;
+    renderMartOrdersView(container, channel);
+  });
   const applyOrdRange = () => {
-    const s = container.querySelector('#ord-start-date')?.value || '';
-    const e = container.querySelector('#ord-end-date')?.value || '';
-    const err = validateMax3Months(s, e);
-    if (err) {
-      showToast(err, 'warn');
-      return;
+    if (dateMode === 'MONTH') {
+      const ym = container.querySelector('#ord-month-picker')?.value || selectedMonth;
+      if (/^\d{4}-\d{2}$/.test(ym)) {
+        selectedMonth = ym;
+        const b = getMonthBounds(ym);
+        startDate = b.start;
+        endDate = b.end;
+      }
+    } else if (dateMode === 'RANGE') {
+      const s = container.querySelector('#ord-start-date')?.value || '';
+      const e = container.querySelector('#ord-end-date')?.value || '';
+      const err = validateMax3Months(s, e);
+      if (err) {
+        showToast(err, 'warn');
+        return;
+      }
+      startDate = s;
+      endDate = e;
     }
-    startDate = s;
-    endDate = e;
-    const t = getTodayKst();
-    dateMode = (s === t && e === t) ? 'TODAY' : (s === getMonthStartKst() && e === t) ? 'MONTH' : 'RANGE';
     searchQuery = container.querySelector('#ord-search-q')?.value || '';
     currentPage = 1;
     renderMartOrdersView(container, channel);
   };
-  const syncOrdDateModeUi = () => {
-    const s = container.querySelector('#ord-start-date')?.value || '';
-    const e = container.querySelector('#ord-end-date')?.value || '';
-    const t = getTodayKst();
-    dateMode = (s === t && e === t) ? 'TODAY' : (s === getMonthStartKst() && e === t) ? 'MONTH' : 'RANGE';
-    container.querySelectorAll('.btn-ord-date-mode').forEach(b => {
-      const active = b.dataset.mode === dateMode;
-      b.classList.toggle('mc-btn-primary', active);
-      b.classList.toggle('mc-btn-secondary', !active);
-    });
-  };
-  container.querySelector('#ord-start-date')?.addEventListener('change', syncOrdDateModeUi);
-  container.querySelector('#ord-end-date')?.addEventListener('change', syncOrdDateModeUi);
   container.querySelector('#btn-ord-search-apply')?.addEventListener('click', applyOrdRange);
   container.querySelector('#ord-search-q')?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); applyOrdRange(); }
@@ -534,8 +562,10 @@ export async function renderMartOrdersView(container, channel = 'ONLINE', opts =
   container.querySelector('#btn-ord-reset-filter')?.addEventListener('click', () => {
     searchQuery = '';
     dateMode = 'MONTH';
-    startDate = getMonthStartKst();
-    endDate = getTodayKst();
+    selectedMonth = getCurrentMonthKst();
+    const b = getMonthBounds(selectedMonth);
+    startDate = b.start;
+    endDate = b.end;
     statusFilter = 'ALL';
     currentPage = 1;
     renderMartOrdersView(container, channel);

@@ -19,8 +19,19 @@ function getTodayKst() {
   return `${y}-${m}-${d}`;
 }
 
-function getMonthStartKst() {
-  return `${getTodayKst().slice(0, 7)}-01`;
+function getMonthBounds(ym) {
+  const [yStr, mStr] = String(ym || getTodayKst().slice(0, 7)).split('-');
+  const y = Number(yStr) || 2026;
+  const m = Number(mStr) || 1;
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return {
+    start: `${yStr}-${mStr}-01`,
+    end: `${yStr}-${mStr}-${String(lastDay).padStart(2, '0')}`
+  };
+}
+
+function getCurrentMonthKst() {
+  return getTodayKst().slice(0, 7);
 }
 
 function validateMax3Months(s, e) {
@@ -69,8 +80,9 @@ export async function renderMartSettlementView(container) {
   let filterPayMethod = 'ALL';
   let keyword = '';
   let dateMode = 'MONTH'; // 'TODAY' | 'MONTH' | 'RANGE'
-  let startDate = getMonthStartKst();
-  let endDate = getTodayKst();
+  let selectedMonth = getCurrentMonthKst();
+  let startDate = getMonthBounds(selectedMonth).start;
+  let endDate = getMonthBounds(selectedMonth).end;
   let currentPage = 1;
   let pageSize = 10;
   let detailOrderId = '';
@@ -190,10 +202,17 @@ export async function renderMartSettlementView(container) {
             </div>
             <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
               <button type="button" class="${dateMode === 'TODAY' ? 'mc-btn-primary' : 'mc-btn-secondary'} btn-stl-date-mode" data-mode="TODAY" style="height: 34px; padding: 0 11px; font-size: 12px;">오늘</button>
-              <button type="button" class="${dateMode === 'MONTH' ? 'mc-btn-primary' : 'mc-btn-secondary'} btn-stl-date-mode" data-mode="MONTH" style="height: 34px; padding: 0 11px; font-size: 12px;">이번 달</button>
-              <input id="stl-start-date" class="erp-input" type="date" style="width: 140px; height: 34px;" value="${escapeHtml(startDate)}" title="조회 시작일 (최대 3개월)" />
-              <span style="color: #64748b; font-size: 12px;">~</span>
-              <input id="stl-end-date" class="erp-input" type="date" style="width: 140px; height: 34px;" value="${escapeHtml(endDate)}" title="조회 종료일 (최대 3개월)" />
+              <button type="button" class="${dateMode === 'MONTH' ? 'mc-btn-primary' : 'mc-btn-secondary'} btn-stl-date-mode" data-mode="MONTH" style="height: 34px; padding: 0 11px; font-size: 12px;">월별</button>
+              <button type="button" class="${dateMode === 'RANGE' ? 'mc-btn-primary' : 'mc-btn-secondary'} btn-stl-date-mode" data-mode="RANGE" style="height: 34px; padding: 0 11px; font-size: 12px;">기간별</button>
+              ${dateMode === 'TODAY' ? `
+                <span class="mc-pill mc-pill-gray" style="height: 30px; display: inline-flex; align-items: center; padding: 0 10px;">${escapeHtml(startDate)}</span>
+              ` : dateMode === 'MONTH' ? `
+                <input id="stl-month-picker" class="erp-input" type="month" style="width: 148px; height: 34px;" value="${escapeHtml(selectedMonth)}" title="조회 월 선택" />
+              ` : `
+                <input id="stl-start-date" class="erp-input" type="date" style="width: 140px; height: 34px;" value="${escapeHtml(startDate)}" title="조회 시작일 (최대 3개월)" />
+                <span style="color: #64748b; font-size: 12px;">~</span>
+                <input id="stl-end-date" class="erp-input" type="date" style="width: 140px; height: 34px;" value="${escapeHtml(endDate)}" title="조회 종료일 (최대 3개월)" />
+              `}
               <select id="stl-pay-method" class="erp-input" style="width: 145px; height: 34px;">
                 <option value="ALL" ${filterPayMethod === 'ALL' ? 'selected' : ''}>전체 결제수단</option>
                 <option value="CARD" ${filterPayMethod === 'CARD' ? 'selected' : ''}>카드 · 간편결제</option>
@@ -348,46 +367,58 @@ export async function renderMartSettlementView(container) {
           dateMode = 'TODAY';
           startDate = today;
           endDate = today;
-        } else {
+          currentPage = 1;
+          await loadRange();
+        } else if (m === 'MONTH') {
           dateMode = 'MONTH';
-          startDate = getMonthStartKst();
-          endDate = today;
+          selectedMonth = selectedMonth || getCurrentMonthKst();
+          const b = getMonthBounds(selectedMonth);
+          startDate = b.start;
+          endDate = b.end;
+          currentPage = 1;
+          await loadRange();
+        } else {
+          dateMode = 'RANGE';
         }
-        currentPage = 1;
-        await loadRange();
         render();
       });
     });
+    container.querySelector('#stl-month-picker')?.addEventListener('change', async (e) => {
+      const ym = e.target.value;
+      if (!/^\d{4}-\d{2}$/.test(ym)) return;
+      selectedMonth = ym;
+      const b = getMonthBounds(ym);
+      startDate = b.start;
+      endDate = b.end;
+      currentPage = 1;
+      await loadRange();
+      render();
+    });
     const applyStlRange = async () => {
-      const s = container.querySelector('#stl-start-date')?.value || '';
-      const e = container.querySelector('#stl-end-date')?.value || '';
-      const err = validateMax3Months(s, e);
-      if (err) {
-        showToast(err, 'warn');
-        return;
+      if (dateMode === 'MONTH') {
+        const ym = container.querySelector('#stl-month-picker')?.value || selectedMonth;
+        if (/^\d{4}-\d{2}$/.test(ym)) {
+          selectedMonth = ym;
+          const b = getMonthBounds(ym);
+          startDate = b.start;
+          endDate = b.end;
+        }
+      } else if (dateMode === 'RANGE') {
+        const s = container.querySelector('#stl-start-date')?.value || '';
+        const e = container.querySelector('#stl-end-date')?.value || '';
+        const err = validateMax3Months(s, e);
+        if (err) {
+          showToast(err, 'warn');
+          return;
+        }
+        startDate = s;
+        endDate = e;
       }
-      startDate = s;
-      endDate = e;
-      const today = getTodayKst();
-      dateMode = (s === today && e === today) ? 'TODAY' : (s === getMonthStartKst() && e === today) ? 'MONTH' : 'RANGE';
       keyword = container.querySelector('#stl-search')?.value || '';
       currentPage = 1;
       await loadRange();
       render();
     };
-    const syncStlDateModeUi = () => {
-      const s = container.querySelector('#stl-start-date')?.value || '';
-      const e = container.querySelector('#stl-end-date')?.value || '';
-      const today = getTodayKst();
-      dateMode = (s === today && e === today) ? 'TODAY' : (s === getMonthStartKst() && e === today) ? 'MONTH' : 'RANGE';
-      container.querySelectorAll('.btn-stl-date-mode').forEach(b => {
-        const active = b.dataset.mode === dateMode;
-        b.classList.toggle('mc-btn-primary', active);
-        b.classList.toggle('mc-btn-secondary', !active);
-      });
-    };
-    container.querySelector('#stl-start-date')?.addEventListener('change', syncStlDateModeUi);
-    container.querySelector('#stl-end-date')?.addEventListener('change', syncStlDateModeUi);
     container.querySelector('#stl-apply')?.addEventListener('click', applyStlRange);
     searchEl?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); applyStlRange(); }
@@ -397,8 +428,10 @@ export async function renderMartSettlementView(container) {
       filterPayMethod = 'ALL';
       keyword = '';
       dateMode = 'MONTH';
-      startDate = getMonthStartKst();
-      endDate = getTodayKst();
+      selectedMonth = getCurrentMonthKst();
+      const b = getMonthBounds(selectedMonth);
+      startDate = b.start;
+      endDate = b.end;
       currentPage = 1;
       await loadRange();
       render();
